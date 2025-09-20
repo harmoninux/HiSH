@@ -406,6 +406,11 @@ export default struct SettingsContent {
         .fontSize(14)
         .fontColor('#ccc')
         .margin({ top: 5 })
+
+      Text('蜀ICP备2020032339号-3A')
+        .fontSize(10)
+        .fontColor('#999')
+        .margin({ top: 20 })
     }
     .width('100%')
   }
