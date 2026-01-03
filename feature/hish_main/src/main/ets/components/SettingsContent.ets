@@ -258,6 +258,7 @@ export default struct SettingsContent {
           }
           .attributeModifier(this.blockStyle)
 
+          if (false) {
           BlockTitle({ content: $r('app.string.setting_vnc') })
           Column() {
             SettingItem({
@@ -285,6 +286,7 @@ export default struct SettingsContent {
             })
           }
           .attributeModifier(this.blockStyle)
+          }
 
           BlockTitle({ content: $r('app.string.setting_running') })
           Column() {

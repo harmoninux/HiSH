@@ -79,6 +79,7 @@ struct PcIndex {
         Blank()
 
         Row() {
+          if(false) {
           Button({
             type: ButtonType.Normal,
             buttonStyle: ButtonStyleMode.TEXTUAL,
@@ -103,6 +104,7 @@ struct PcIndex {
               this.getUIContext().getPromptAction().showToast({ message: $r('app.string.vnc_service_not_started') });
             }
           })
+          }
           Button({
             type: ButtonType.Normal,
             buttonStyle: ButtonStyleMode.TEXTUAL,

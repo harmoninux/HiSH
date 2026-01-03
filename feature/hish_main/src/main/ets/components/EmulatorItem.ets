@@ -43,6 +43,7 @@ export default struct EmulatorItem {
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onStart(this.emulator))
             .height(20)
+          if (false) {
           Button($r('app.string.pm_btn_shutdown'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onShutdown(this.emulator))
@@ -51,15 +52,18 @@ export default struct EmulatorItem {
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onImageManage(this.emulator))
             .height(20)
+          }
         } else {
           Button($r('app.string.btn_run'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onStart(this.emulator))
             .height(20)
+          if (false) {
           Button($r('app.string.btn_image_management'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onImageManage(this.emulator))
             .height(20)
+          }
         }
       }
       .padding({
