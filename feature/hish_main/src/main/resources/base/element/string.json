@@ -1659,6 +1659,26 @@
     {
       "name": "agent_connecting_tips",
       "value": "Attempting to connect to qemu-guest-agent...\nIf it takes too long to connect, please check if the qemu-guest-agent inside the emulator is running properly"
+    },
+    {
+      "name": "issues_feedback",
+      "value": "Feedback"
+    },
+    {
+      "name": "issues_feedback_desc",
+      "value": "Consultation or Feedback on Issues"
+    },
+    {
+      "name": "like_this_app_desc",
+      "value": "Good App, I like it"
+    },
+    {
+      "name": "fast_code_jit_desc",
+      "value": "To improve performance of HiSH"
+    },
+    {
+      "name": "user_guide_desc",
+      "value": "User guide for basic scenarios"
     }
   ]
 }

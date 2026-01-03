@@ -320,6 +320,7 @@ export default struct SettingsContent {
               LinkItem({
                 icon: $r('sys.symbol.book_pages'),
                 title: $r('app.string.user_guide_title'),
+                subTitle: $r('app.string.user_guide_desc'),
                 click: () => {
                   this.getUIContext().getRouter().pushUrl({
                     url: 'pages/UserGuidePage'
@@ -332,6 +333,7 @@ export default struct SettingsContent {
               LinkItem({
                 icon: $r('sys.symbol.star'),
                 title: $r('app.string.like_this_app'),
+                subTitle: $r('app.string.like_this_app_desc'),
                 click: () => {
                   const want: Want = {
                     uri: `store://appgallery.huawei.com/app/detail?id=${this.bundleInfo?.name}`
@@ -341,8 +343,17 @@ export default struct SettingsContent {
                 }
               })
               LinkItem({
+                icon: $r('sys.symbol.envelope'),
+                title: $r('app.string.issues_feedback'),
+                subTitle: $r('app.string.issues_feedback_desc'),
+                click: () => {
+                  this.toWebBrowser('https://gitcode.com/realhackeris/HiSH/issues')
+                }
+              })
+              LinkItem({
                 icon: $r('sys.symbol.fast_forward'),
                 title: $r('app.string.fast_code_jit'),
+                subTitle: $r('app.string.fast_code_jit_desc'),
                 click: () => {
                   this.getUIContext().getRouter().pushUrl({
                     url: 'pages/GuideWebPage',

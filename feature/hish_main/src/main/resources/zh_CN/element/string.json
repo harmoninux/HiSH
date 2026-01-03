@@ -1655,6 +1655,26 @@
     {
       "name": "guest_status_bar_toast",
       "value": "开启“状态栏”需要确保模拟器中的 qemu-guest-agent 正常运行"
+    },
+    {
+      "name": "issues_feedback",
+      "value": "问题反馈"
+     },
+    {
+      "name": "issues_feedback_desc",
+      "value": "咨询或反馈使用过程中遇到的问题"
+    },
+    {
+      "name": "like_this_app_desc",
+      "value": "感觉太棒了，鼓励一下"
+    },
+    {
+      "name": "fast_code_jit_desc",
+      "value": "如何提升HiSH的运行效率"
+    },
+    {
+      "name": "user_guide_desc",
+      "value": "基本的使用方法"
     }
   ]
 }
