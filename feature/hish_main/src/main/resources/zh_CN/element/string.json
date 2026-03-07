@@ -1642,7 +1642,7 @@
     },
     {
       "name": "display_status_bar",
-      "value": "状态栏"
+      "value": "状态栏（测试）"
     },
     {
       "name": "guest_status_bar_desc",
