@@ -299,6 +299,7 @@ export default struct SettingsContent {
             }).onClick(() => {
               AppStorage.setOrCreate(appOption.runningInBackground, !this.runningInBackground)
             })
+            if (false) {
             SettingItem({
               title: $r('app.string.display_status_bar'),
               subTitle: $r('app.string.guest_status_bar_desc'),
@@ -310,6 +311,7 @@ export default struct SettingsContent {
               AppStorage.setOrCreate(appOption.displayStatusBar, value)
               this.showDisplayStatusBarToast(value)
             })
+            }
           }
           .attributeModifier(this.blockStyle)
 
