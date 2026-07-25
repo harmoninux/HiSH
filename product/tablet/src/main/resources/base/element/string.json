@@ -2,7 +2,7 @@
   "string": [
     {"name": "module_desc","value": "HiSH, Run Linux Shell on HarmonyOS"},
     {"name": "EntryAbility_desc","value": "HiSH, Run Linux Shell on HarmonyOS"},
-    {"name": "EntryAbility_label","value": "HiSH Dev"},
+    {"name": "EntryAbility_label","value": "HiSH"},
     {"name": "location_reason","value": "Keep background running requires location permission"}
   ]
 }
