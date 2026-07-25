@@ -352,17 +352,19 @@ export default struct SettingsContent {
                   this.toWebBrowser('https://gitcode.com/realhackeris/HiSH/issues')
                 }
               })
-              LinkItem({
-                icon: $r('sys.symbol.fast_forward'),
-                title: $r('app.string.fast_code_jit'),
-                subTitle: $r('app.string.fast_code_jit_desc'),
-                click: () => {
-                  this.getUIContext().getRouter().pushUrl({
-                    url: 'pages/GuideWebPage',
-                    params: { page: 'guide/Z1_Jit.html', title: $r('app.string.guide_jit_title') }
-                  })
-                }
-              })
+              if(deviceInfo.deviceType === 'phone') {
+                LinkItem({
+                  icon: $r('sys.symbol.fast_forward'),
+                  title: $r('app.string.fast_code_jit'),
+                  subTitle: $r('app.string.fast_code_jit_desc'),
+                  click: () => {
+                    this.getUIContext().getRouter().pushUrl({
+                      url: 'pages/GuideWebPage',
+                      params: { page: 'guide/Z1_Jit.html', title: $r('app.string.guide_jit_title') }
+                    })
+                  }
+                })
+              }
             }
 
             LinkItem({
