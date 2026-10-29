@@ -58,6 +58,7 @@ sudo apt install -y build-essential cmake curl wget unzip python3 libncurses-dev
 - Extract downloaded zip and set TOOL_HOME env variable to `command-line-tools` directory
 - Change current directory to `deps` and run `make`, for x86_64 emulator default
   - For real devices(aarch64), you can run `make aarch64`
+  - For Phone devices where JIT is unavailable, run `make aarch64-tci` to build QEMU with the TCG interpreter (TCI), producing `libqemu-system-aarch64-tci.so`. This is slower than JIT, but does not require JIT support.
 ```shell
 cd deps
 make
@@ -132,4 +133,4 @@ qemu-img convert -p -f raw -O qcow2 rootfs.img rootfs.qcow2
 
 # Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=harmoninux/hish&type=Date)](https://www.star-history.com/#harmoninux/hish&Date)
+[![Star History Chart](https://star-history.dera.page/svg?repos=harmoninux/hish&type=Date)](https://star-history.dera.page/#harmoninux/hish&Date)

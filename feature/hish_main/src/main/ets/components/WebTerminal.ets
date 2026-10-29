@@ -4,10 +4,12 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import napi from 'libhish_main.so';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard, deviceInfo } from '@kit.BasicServicesKit'
-import appOption, { CursorShape, savePreference } from '../model/appOption';
+import appOption, { CursorShape, savePreference, UserFont, UserFontData } from '../model/appOption';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import stringToArrayBuffer from '../lib/stringToArrayBuffer';
+import fileToDataUrl from '../lib/fileToDataUrl';
+import { ImmersiveButtonModifier, ImmersiveToggleModifier } from '../lib/immersiveButton';
 import {
   applyVirtualKeyModifiers,
   FunctionKeySequences,
@@ -37,10 +39,18 @@ export default struct WebTerminal {
   @Watch('onCursorBlinkChanged') @StorageProp(appOption.terminalCursorBlink) cursorBlink: boolean | null = null
   @Watch('saveShowVirtKey') @StorageProp(appOption.showVirtKey) showVirtKey: boolean = true
   @StorageProp(appOption.vncEnabled) vncEnabled: boolean = false
+  @Watch('onLigaturesChanged') @StorageProp(appOption.terminalLigatures) termLigatures: boolean = false
+  @Watch('onItalicChanged') @StorageProp(appOption.terminalItalic) termItalic: boolean = true
+  @Watch('onBgColorChanged') @StorageProp(appOption.terminalBackgroundColor) termBgColor: string = '#000000'
+  @Watch('onBgImageChanged') @StorageProp(appOption.terminalBackgroundImage) termBgImage: string = ''
+  @Watch('onBgBlurChanged') @StorageProp(appOption.terminalBackgroundBlur) termBgBlur: number = 0
+  @Watch('onUserFontsChanged') @StorageProp(appOption.terminalUserFonts) termUserFonts: UserFont[] = []
   webviewController: WebviewController = new webview.WebviewController()
   utf8Decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true })
   resizeTimeout?: number = undefined
   applicationMode: boolean = false
+  immersiveButton: ImmersiveButtonModifier = new ImmersiveButtonModifier()
+  immersiveToggle: ImmersiveToggleModifier = new ImmersiveToggleModifier()
 
   @Builder
   contextMenu(webController: WebviewController) {
@@ -58,21 +68,27 @@ export default struct WebTerminal {
             board.setData(pasteData)
           }
         })
-      MenuItem() {
-        PasteButton()
-          .onClick(async (event: ClickEvent, result: PasteButtonOnClickResult) => {
-            if (PasteButtonOnClickResult.SUCCESS === result) {
-              let board = pasteboard.getSystemPasteboard();
-              const data = await board.getData()
-              const text = data.getPrimaryText()
-              const array = util.TextEncoder.create().encodeInto(text)
-              const base64 = new util.Base64Helper().encodeToStringSync(array)
-              webController.runJavaScript(`exports.paste(atob('${base64}'))`)
-            }
-          })
-          .width('100%')
-          .backgroundColor('#292b2e')
-      }
+      PasteButton({ text: PasteDescription.PASTE, buttonType: ButtonType.Normal })
+        .onClick(async (event: ClickEvent, result: PasteButtonOnClickResult) => {
+          if (PasteButtonOnClickResult.SUCCESS === result) {
+            let board = pasteboard.getSystemPasteboard();
+            const data = await board.getData()
+            const text = data.getPrimaryText()
+            const array = util.TextEncoder.create().encodeInto(text)
+            const base64 = new util.Base64Helper().encodeToStringSync(array)
+            webController.runJavaScript(`exports.paste(atob('${base64}'))`)
+          }
+        })
+        .fontColor(Color.White)
+        .backgroundColor('#1A292B2E')
+        .align(Alignment.Start)
+        .padding({ left: 12, right: 12 })
+        .width('100%')
+      MenuItem({ content: $r('app.string.menu_clear_screen') })
+        .width('100%')
+        .onClick(() => {
+          webController.runJavaScript('exports.clearScreen()')
+        })
     }
     .width('160vp')
   }
@@ -90,6 +106,7 @@ export default struct WebTerminal {
       .fontColor($r('sys.color.white'))
       .margin(VKeyMargin)
       .padding({ left: VKeyPadding, right: VKeyPadding })
+      .attributeModifier(this.immersiveButton)
       .onClick(() => {
         if (this.applicationMode && appCode) {
           this.sendInput(appCode);
@@ -110,6 +127,7 @@ export default struct WebTerminal {
     .margin(VKeyMargin)
     .backgroundColor($r('sys.color.black'))
     .selectedColor($r('sys.color.interactive_active'))
+    .attributeModifier(this.immersiveToggle)
     .onClick(() => action())
   }
 
@@ -124,6 +142,7 @@ export default struct WebTerminal {
     .margin(VKeyMargin)
     .backgroundColor($r('sys.color.black'))
     .selectedColor($r('sys.color.interactive_active'))
+    .attributeModifier(this.immersiveToggle)
     .onClick(() => action())
   }
 
@@ -138,6 +157,7 @@ export default struct WebTerminal {
     .margin(VKeyMargin)
     .backgroundColor($r('sys.color.black'))
     .selectedColor($r('sys.color.interactive_active'))
+    .attributeModifier(this.immersiveToggle)
     .onClick(() => action())
   }
 
@@ -150,6 +170,7 @@ export default struct WebTerminal {
     .width(VKeyHeight)
     .borderRadius(VKeyRadius)
     .margin(VKeyMargin)
+    .attributeModifier(this.immersiveButton)
     .bindMenu(this.settingsButtonOptions())
   }
 
@@ -193,6 +214,7 @@ export default struct WebTerminal {
       .margin(VKeyMargin)
       .padding({ left: VKeyPadding, right: VKeyPadding })
       .fontColor($r('sys.color.white'))
+      .attributeModifier(this.immersiveButton)
       .onClick(() => {
         this.showVirtKey = false
       })
@@ -210,6 +232,9 @@ export default struct WebTerminal {
           methodList: ['sendInput', 'resize', 'load',
             'getFontSize', 'getFontFamily',
             'getCursorShape', 'getCursorBlink',
+            'getLigatures', 'getItalic',
+            'getBackgroundColor', 'getBackgroundImage', 'getBackgroundBlur',
+            'getUserFonts',
             'setApplicationMode',
             'onAvailableFontsDetected'],
           controller: this.webviewController,
@@ -251,6 +276,7 @@ export default struct WebTerminal {
         .borderRadius(VKeyRadius)
         .fontColor('#444')
         .padding({ left: VKeyPadding, right: VKeyPadding })
+        .attributeModifier(this.immersiveButton)
         .onClick(() => {
           this.showVirtKey = true
         })
@@ -513,6 +539,72 @@ export default struct WebTerminal {
 
   onCursorBlinkChanged() {
     this.webviewController.runJavaScript(`exports.setCursorBlink(${this.cursorBlink})`)
+  }
+
+  getLigatures(): boolean {
+    return this.termLigatures
+  }
+
+  getItalic(): boolean {
+    return this.termItalic
+  }
+
+  getBackgroundColor(): string {
+    return this.termBgColor
+  }
+
+  getBackgroundBlur(): number {
+    return this.termBgBlur
+  }
+
+  getBackgroundImage(): string {
+    return this.backgroundImageDataUrl()
+  }
+
+  getUserFonts(): string {
+    const fonts = AppStorage.get<UserFont[]>(appOption.terminalUserFonts) ?? []
+    const list: UserFontData[] = []
+    for (const f of fonts) {
+      const data: UserFontData = { name: f.name, dataUrl: fileToDataUrl(f.file) }
+      if (data.dataUrl.length > 0) {
+        list.push(data)
+      }
+    }
+    return JSON.stringify(list)
+  }
+
+  private backgroundImageDataUrl(): string {
+    const fileName = AppStorage.get<string>(appOption.terminalBackgroundImage) ?? ''
+    if (fileName.length === 0) {
+      return ''
+    }
+    const filesDir = AppStorage.get<string>(appOption.appFilesDir) ?? ''
+    return fileToDataUrl(`${filesDir}/terminal_bg/${fileName}`)
+  }
+
+  onBgColorChanged() {
+    this.webviewController.runJavaScript(`exports.setBackgroundColor(${JSON.stringify(this.termBgColor)})`)
+  }
+
+  onBgImageChanged() {
+    this.webviewController.runJavaScript(`exports.setBackgroundImage(${JSON.stringify(this.backgroundImageDataUrl())})`)
+  }
+
+  onBgBlurChanged() {
+    this.webviewController.runJavaScript(`exports.setBackgroundBlur(${this.termBgBlur})`)
+  }
+
+  onUserFontsChanged() {
+    const json = this.getUserFonts()
+    this.webviewController.runJavaScript(`exports.registerUserFonts(${JSON.stringify(json)})`)
+  }
+
+  onLigaturesChanged() {
+    this.webviewController.runJavaScript(`exports.setLigatures(${this.termLigatures})`)
+  }
+
+  onItalicChanged() {
+    this.webviewController.runJavaScript(`exports.setItalic(${this.termItalic})`)
   }
 
   setApplicationMode(mode: boolean) {
