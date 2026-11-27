@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <cstring>
 #include <dlfcn.h>
 #include <string>
 #include <vector>
@@ -46,6 +47,9 @@ struct UmlLaunchInputs {
     bool shared_folder_readonly = false;
     bool enable_network = false;
     int memory_mib = 0;
+    // Host listeners forwarded into the guest, formatted for SLiRP:
+    // "[tcp:|udp:][HOSTADDR:]HOSTPORT-[GUESTADDR:]GUESTPORT".
+    std::vector<std::string> host_forwards;
 };
 
 /* The request handed to the worker, together with the storage its borrowed
@@ -86,6 +90,16 @@ public:
             session.share_fds[i] = inputs.share_fds[i];
         }
         session.control_fd = -1;
+        if (inputs.host_forwards.size() > HISH_UML_MAX_HOST_FORWARDS ||
+            (!inputs.host_forwards.empty() && !inputs.enable_network))
+            return -EINVAL;
+        for (std::size_t index = 0; index < inputs.host_forwards.size(); ++index) {
+            const auto &forward = inputs.host_forwards[index];
+            if (forward.empty() || forward.size() >= HISH_UML_MAX_HOST_FORWARD_BYTES)
+                return -EINVAL;
+            std::memcpy(session.host_forwards[index], forward.c_str(), forward.size() + 1);
+        }
+        session.host_forward_count = static_cast<uint32_t>(inputs.host_forwards.size());
         session.guest_memory_bytes = UmlMemoryBytes(inputs.memory_mib);
         if (inputs.shared_folder_readonly) {
             guest_args_.push_back("hish_shared_ro=1");

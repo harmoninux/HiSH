@@ -1743,10 +1743,6 @@
     {
       "name": "setting_engine_desc",
       "value": "Select the VM engine"
-    },
-    {
-      "name": "setting_port_mapping_uml_desc",
-      "value": "Port forwarding requires the QEMU engine"
     }
   ]
 }

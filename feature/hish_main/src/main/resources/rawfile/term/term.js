@@ -290,6 +290,16 @@ window.onload = function () {
                 // Notify native that we are ready
                 if (window.native && native.load) {
                     native.load();
+                    // The first fit can run before the proxy methods are
+                    // attached, so its onResize event never reaches native.
+                    // Report the fitted size once the bridge is usable.
+                    (function reportSize(attempt) {
+                        if (window.native && native.resize) {
+                            native.resize(term.cols, term.rows);
+                        } else if (attempt < 10) {
+                            setTimeout(function () { reportSize(attempt + 1); }, 100);
+                        }
+                    })(0);
                 } else {
                     console.error("Native object still missing after retries");
                     term.writeln('\r\nError: Native bridge failed to initialize.\r\n');

@@ -4,10 +4,12 @@
 #include "napi/native_api.h"
 
 #include <string>
+#include <vector>
 
 bool IsUmlAvailable();
 bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::string &shared_folder,
-    bool shared_readonly, bool usershare, const std::string &files_dir, const std::string &cache_dir);
+    bool shared_readonly, bool usershare, const std::vector<std::string> &host_forwards,
+    const std::string &files_dir, const std::string &cache_dir);
 bool StopUmlVm();
 int UmlResize(int rows, int cols);
 

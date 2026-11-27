@@ -11,6 +11,8 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 | `check-artifacts.sh` | 验收：清单、主机检查、落位文件、HAP 构建与包内抽查 |
 | `kernel/shell.tsv`、`kernel/shell.config` | HiSH 内核清单：arm64、system、network、hostfs，另开 Magic SysRq |
 | `guest/alpine-init` | Alpine guest 的 PID 1 |
+| `guest/motd`、`guest/rc-start`、`guest/interfaces` | 登录文案、OpenRC 启动脚本、DHCP 网络配置 |
+| `guest/openrc-packages.sha256` | 固定版本的 OpenRC 包清单 |
 | `guest/build-seed-disk.sh`、`guest/alpine-arm64.sha256` | Alpine 种子盘 |
 | `abi/uml_worker_abi.h` | HiSH 自有的启动接口声明（与 uml-ohos 头文件逐字段比对） |
 | `abi/uml_worker_contract.h` | 生成：所装配 worker 的两个合同摘要 |
@@ -50,7 +52,10 @@ JIT worker 的引擎策略是 uml-ohos 的 `UML_OHOS_A64_ENGINE=auto`：可执�
 export KERNARIUM_URL=https://gh-proxy.com/https://github.com/imxieyi/Kernarium
 export ALPINE_URL=https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz
 export BUSYBOX_URL=https://mirrors.tuna.tsinghua.edu.cn/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb
+export OPENRC_URL=https://mirrors.aliyun.com/alpine/v3.24/main/aarch64
 ```
+
+上面的地址只影响构建机下载。种子盘内的 `/etc/apk/repositories` 固定指向阿里云镜像的 main 和 community，分支由固定的 tarball 名推导（`alpine-minirootfs-3.24.4-aarch64.tar.gz` → `v3.24`）。OpenRC 的 5 个固定版本包从 `OPENRC_URL` 下载并按 `guest/openrc-packages.sha256` 校验。
 
 Linux 源码重放由 uml-ohos 的 `prepare-source.sh` 完成，首次会拉取内核历史。可以从 linux-stable 镜像预置 `<UML_OHOS_WS>/.build/kernel/mainline-6.18/cache`，之后重放走 `--no-fetch`。
 
@@ -82,6 +87,8 @@ bash deps/uml/check-artifacts.sh        # 只验收
 - **控制台**：终端连 serial unix socket，中继线程接到内核控制台的 socketpair，`hvc0` 为 guest 控制台。行首的 `\x1a` 是 HiSH 的关机命令，在中继侧拦截，不进入 guest。
 - **停止**：关机阶梯依次经内核管理控制台发 `sync`、`poweroff`、`sysrq i`，每级等待 guest 结束；都不生效时断开控制台描述符结束内核。
 - **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/shared`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
+- **端口映射**：每条映射在 guest 网卡打开前注册到 SLiRP，最多 16 条，只支持 IPv4。省略地址时宿主默认 `127.0.0.1`、guest 默认 DHCP 租约 `10.0.2.15`；HiSH 为与 QEMU 对齐显式绑定 `0.0.0.0`。宿主端口被占用或低于 1024 时该条映射不生效，网络本身仍会启动。
+- **guest**：主机名 `hish`，登录 shell 从 `/root` 启动；启动前清屏并显示 uptime 与 `/etc/motd`，与 QEMU 引擎一致；OpenRC 已安装但开机不启动，`rc-start` 启动，和 QEMU 相同；`/etc/apk/repositories` 指向阿里云镜像。
 - **内存**：{512, 1024, 2048} MiB 三档。
 - **磁盘**：种子盘首次展开为 1 GiB 稀疏镜像，之后复用。
 
@@ -91,10 +98,11 @@ bash deps/uml/check-artifacts.sh        # 只验收
 
 - 关机阶梯两级 guest 侧路径：`poweroff` 触发的 `/sbin/poweroff` usermodehelper 在嵌入式执行器上能否执行；`sysrq i` 是否生效。
 - HostFS 槽位在 OHOS 应用沙箱内的目录 fd 行为，以及只读挂载。
+- UML 端口映射：宿主监听、guest 服务连通性，以及端口占用时的回退。
 - gadget 执行器、控制台、网络与终端 resize 的实际表现。
 - tablet 和 2in1 实际走 A64 JIT：启动日志 `UMLA64` 标签应出现 `UML_A64_ENGINE=jit`；发布签名下 Profile 的 ACL 是否放行可写代码内存；JIT 不可用时回落到 gadget 的日志原因。
 
 ## 已知限制
 
-- portMapping 仅 QEMU 引擎支持；UML 引擎单 vCPU、无 GUI。内核未启用 SMP，JIT 因此是单执行器；uml-ohos 已支持 SMP JIT，HiSH 的内核清单仍需加 `feature smp` 才能使用。
+- UML 引擎单 vCPU、无 GUI；端口映射两个引擎都支持，UML 限 16 条、仅 IPv4。内核未启用 SMP，JIT 因此是单执行器；uml-ohos 已支持 SMP JIT，HiSH 的内核清单仍需加 `feature smp` 才能使用。
 - x86_64 abi 不含 worker，`isUmlAvailable()` 在模拟器上返回 false。

@@ -56,7 +56,10 @@ void session_layout()
     SAME_OFFSET(Mirror, Upstream, guest_memory_bytes);
     SAME_OFFSET(Mirror, Upstream, guest_arg_count);
     SAME_OFFSET(Mirror, Upstream, guest_args);
+    SAME_OFFSET(Mirror, Upstream, host_forward_count);
+    SAME_OFFSET(Mirror, Upstream, host_forwards);
     static_assert(sizeof(Mirror::share_fds) == sizeof(Upstream::share_fds), "share slot count");
+    static_assert(sizeof(Mirror::host_forwards) == sizeof(Upstream::host_forwards), "host forward table size");
 }
 
 void diagnostics_layout()
@@ -112,6 +115,9 @@ void media_and_report_layout()
     }
     expect(UML_OHOS_MAX_GUEST_ARGS == HISH_UML_MAX_GUEST_ARGS, "guest argument limit");
     expect(UML_OHOS_SHARE_SLOTS == HISH_UML_SHARE_SLOTS, "share slot count constant");
+    expect(UML_OHOS_MAX_HOST_FORWARDS == HISH_UML_MAX_HOST_FORWARDS, "host forward limit");
+    expect(UML_OHOS_MAX_HOST_FORWARD_BYTES == HISH_UML_MAX_HOST_FORWARD_BYTES,
+        "host forward specification size");
     expect(std::string_view(WorkerLaunchEntry) == HISH_UML_WORKER_ENTRY, "worker entry symbol name");
 }
 

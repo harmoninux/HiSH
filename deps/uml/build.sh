@@ -64,6 +64,17 @@ busybox=busybox-static_1.37.0-6+b9_arm64.deb
 busybox_url=${BUSYBOX_URL:-https://deb.debian.org/debian/pool/main/b/busybox/$busybox}
 # uml-ohos tools/rootfs/build-shell-initramfs.sh checks the same value.
 busybox_sha=c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c
+# OpenRC is installed into the seed disk but not started at boot, matching the
+# QEMU image; rc-start starts it on demand. Exact package versions are pinned
+# in guest/openrc-packages.sha256.
+openrc_packages=(
+    openrc-0.63.2-r0.apk
+    openrc-user-0.63.2-r0.apk
+    libcap2-2.78-r0.apk
+    ifupdown-ng-0.13.0-r0.apk
+    bridge-1.5-r5.apk
+)
+openrc_url=${OPENRC_URL:-https://mirrors.aliyun.com/alpine/v3.24/main/aarch64}
 kernarium_url=${KERNARIUM_URL:-https://github.com/imxieyi/Kernarium}
 
 kernarium="$uml_ws/.build/upstream/kernarium"
@@ -72,7 +83,7 @@ linux="$uml_ws/.build/kernel/mainline-6.18/linux"
 work="$uml_ws/.build/hish"
 inputs="$work/inputs"
 
-for tool in git python3 cmake curl sha256sum ar tar gzip sfdisk mkfs.ext4 e2fsck cc c++ flex bison make; do
+for tool in git python3 cmake curl sha256sum ar tar gzip sfdisk mkfs.ext4 e2fsck cc c++ flex bison make qemu-aarch64; do
     command -v "$tool" > /dev/null || { printf 'missing tool: %s\n' "$tool" >&2; exit 1; }
 done
 [[ -d $uml_ws/kernel/mainline-6.18 && -f $uml_ws/runtime/worker/CMakeLists.txt ]] ||
@@ -98,6 +109,12 @@ if ! printf '%s  %s\n' "$busybox_sha" "$inputs/$busybox" | sha256sum --status -c
     curl -fsSL --retry 3 --max-time 600 -o "$inputs/$busybox" "$busybox_url"
 fi
 printf '%s  %s\n' "$busybox_sha" "$inputs/$busybox" | sha256sum -c -
+for package in "${openrc_packages[@]}"; do
+    if [[ ! -f $inputs/$package ]]; then
+        curl -fsSL --retry 3 --max-time 600 -o "$inputs/$package" "$openrc_url/$package"
+    fi
+done
+(cd -- "$inputs" && sha256sum -c "$uml_dir/guest/openrc-packages.sha256")
 
 echo "== build: Kernarium $kernarium_rev =="
 if [[ ! -d $kernarium ]]; then
@@ -179,7 +196,7 @@ build_worker "$work/worker-jit" jit -DUML_OHOS_A64_JIT=ON
 
 echo "== build: seed disk =="
 rm -rf -- "$work/disk"
-bash "$uml_dir/guest/build-seed-disk.sh" "$uml_ws" "$inputs/$alpine" "$work/disk"
+bash "$uml_dir/guest/build-seed-disk.sh" "$uml_ws" "$inputs/$alpine" "$work/disk" "$inputs"
 
 echo "== build: boot ramdisk =="
 mkdir -p -- "$work/assets"

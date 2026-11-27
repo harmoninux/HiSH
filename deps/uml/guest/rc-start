@@ -1,0 +1,4 @@
+#!/bin/sh
+openrc sysinit
+openrc boot
+openrc default

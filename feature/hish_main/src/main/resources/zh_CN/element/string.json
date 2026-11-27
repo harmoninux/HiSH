@@ -1739,10 +1739,6 @@
     {
       "name": "setting_engine_desc",
       "value": "选择模拟引擎"
-    },
-    {
-      "name": "setting_port_mapping_uml_desc",
-      "value": "端口转发仅 QEMU 引擎支持"
     }
   ]
 }

@@ -43,12 +43,16 @@ function startUmlVm(options: VmOptions): boolean {
     hilog.info(DOMAIN, 'testTag', 'UML engine clamps memory %{public}d to %{public}d MiB', options.memory, clamped)
   }
   const usershare: boolean = deviceInfo.deviceType === '2in1'
+  // QEMU 的 hostfwd 省略宿主地址时监听 0.0.0.0；UML 的 SLiRP 省略时只监听
+  // 127.0.0.1，这里显式写地址以保持两个引擎行为一致。
+  const hostForwards = options.portMapping.map(it => `0.0.0.0:${it.host}-${it.guest}`)
   return napi.startUmlVm({
     serialUnixSocket: options.serialUnixSocket,
     memory: clamped,
     sharedFolderDir: options.sharedFolder ?? '',
     sharedFolderReadonly: options.sharedFolderReadonly,
     usershareEnabled: usershare,
+    hostForwards: hostForwards,
     filesDir: options.filesDir,
     cacheDir: options.cacheDir
   }) === true

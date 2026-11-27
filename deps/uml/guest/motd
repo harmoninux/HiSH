@@ -1,0 +1,6 @@
+Welcome to Alpine Linux of HiSH!
+
+You can install packages with: apk add <package>
+
+OpenRC is disabled by default, you can start it
+ with: rc-start

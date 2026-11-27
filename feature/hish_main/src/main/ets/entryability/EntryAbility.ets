@@ -345,13 +345,18 @@ export default class EntryAbility extends UIAbility {
     if (!fs.accessSync(filePath, fs.AccessModeType.EXIST) || forceOverride) {
       try {
         let value: Uint8Array = appContext.resourceManager.getRawFileContentSync(filename);
+        // 资源位于 vm/uml 这类子目录时，父目录尚未创建，openSync 会以 ENOENT 失败
+        const parentDir = filePath.substring(0, filePath.lastIndexOf('/'));
+        if (!fs.accessSync(parentDir, fs.AccessModeType.EXIST)) {
+          fs.mkdirSync(parentDir);
+        }
         let file = fs.openSync(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
         fs.writeSync(file.fd, value.buffer);
         fs.closeSync(file);
         hilog.info(DOMAIN, 'testTag', 'Extract resource file: %{public}s', filePath);
       } catch (e) {
         hilog.warn(DOMAIN, 'testTag',
-          'Skip extracting missing resource %{public}s to %{public}s: %{public}s',
+          'Failed to extract resource %{public}s to %{public}s: %{public}s',
           filename, filePath, JSON.stringify(e))
       }
     }

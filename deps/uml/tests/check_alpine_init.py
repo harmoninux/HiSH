@@ -273,7 +273,7 @@ class Guest:
 
     def login_prompt(self):
         output, ready = read_until(self.master, [b"# ", b"$ "], 20)
-        if not (ready and b"HISH_GUEST_READY" in output):
+        if not (ready and b"[HiSH] Guest ready" in output):
             for line in output.decode(errors="replace").splitlines()[-8:]:
                 print("  console: " + line)
             return False

@@ -23,9 +23,11 @@ extern "C" {
 #endif
 
 /* uml-ohos runtime/session/uml_shell.h */
-#define HISH_UML_SHELL_ABI_VERSION 14
+#define HISH_UML_SHELL_ABI_VERSION 15
 #define HISH_UML_MAX_GUEST_ARGS 48
 #define HISH_UML_SHARE_SLOTS 2
+#define HISH_UML_MAX_HOST_FORWARDS 16U
+#define HISH_UML_MAX_HOST_FORWARD_BYTES 128U
 
 /* Developer switches; HiSH leaves every switch off. */
 typedef struct hish_uml_diagnostics {
@@ -69,6 +71,12 @@ typedef struct hish_uml_session_args {
      * others reach the guest: the kernel keeps them in /proc/cmdline. */
     uint32_t guest_arg_count;
     const char *const *guest_args;
+    /* Host listeners forwarded into the guest, in
+     * "[tcp:|udp:][HOSTADDR:]HOSTPORT-[GUESTADDR:]GUESTPORT" form. An omitted
+     * address is written as the port alone. SLiRP defaults: 127.0.0.1 on the
+     * host, the DHCP lease 10.0.2.15 in the guest. */
+    uint32_t host_forward_count;
+    char host_forwards[HISH_UML_MAX_HOST_FORWARDS][HISH_UML_MAX_HOST_FORWARD_BYTES];
 } HishUmlSessionArgs;
 
 /* uml-ohos runtime/session/worker_report.hpp: written to report_fd when the

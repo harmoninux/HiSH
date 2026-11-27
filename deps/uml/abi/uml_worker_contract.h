@@ -6,5 +6,5 @@
  * the loaded worker exports and refuses a worker built against other launch
  * headers or kernel imports.
  */
-#define HISH_UML_LAUNCH_SHA256 "3657d7a86ce471a1dfb539f2128810baf87e7615550d9b0c2067f23a1b370728"
+#define HISH_UML_LAUNCH_SHA256 "9cbe75ab1c6a85b0548427635c68bc71cc45cdaea78ef586678f27e5f26aa1a3"
 #define HISH_UML_IMPORTS_SHA256 "9138814e074be78dad5e0e762e04566594ab47dd26507d3800bdbffd27bff5bb"

@@ -53,6 +53,8 @@ void starts_from_the_worker_defaults()
         session.readonly_disk_path == nullptr, "no disk path or diagnostics are forced");
     expect(session.enable_vsock == 0 && session.enable_network == 0, "devices stay off unless requested");
     expect(session.guest_arg_count == 0 && session.guest_args == nullptr, "no guest arguments by default");
+    expect(session.host_forward_count == 0 && session.host_forwards[0][0] == '\0',
+        "no host forwards by default");
     expect(session.guest_memory_bytes == 512ULL * kMib, "memory defaults to the 512 MiB window");
     expect(built->disk_name == nullptr && built->disk_directory == nullptr && built->disk_size == 0,
         "no persistent disk unless described");
@@ -134,6 +136,49 @@ void describes_the_persistent_disk()
     expect(built->disk_size == 1024 * kMib, "expanded disk size");
 }
 
+void places_host_forwards_in_the_session()
+{
+    {
+        auto inputs = minimal_inputs();
+        inputs.enable_network = true;
+        inputs.host_forwards = {"0.0.0.0:18000-8000", "127.0.0.1:2222-10.0.2.15:22"};
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with host forwards");
+        const auto &session = request.get()->session;
+        expect(session.host_forward_count == 2, "every mapping reaches the session");
+        expect(std::strcmp(session.host_forwards[0], "0.0.0.0:18000-8000") == 0, "first mapping text");
+        expect(std::strcmp(session.host_forwards[1], "127.0.0.1:2222-10.0.2.15:22") == 0,
+            "second mapping text");
+    }
+    {
+        auto inputs = minimal_inputs();
+        inputs.host_forwards = {"18000-8000"};
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL, "mappings need the guest network");
+    }
+    {
+        auto inputs = minimal_inputs();
+        inputs.enable_network = true;
+        inputs.host_forwards.assign(HISH_UML_MAX_HOST_FORWARDS + 1, "18000-8000");
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL, "more than the ABI limit is refused");
+    }
+    {
+        auto inputs = minimal_inputs();
+        inputs.enable_network = true;
+        inputs.host_forwards = {std::string(HISH_UML_MAX_HOST_FORWARD_BYTES, 'x')};
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL, "an oversized specification is refused");
+    }
+    {
+        auto inputs = minimal_inputs();
+        inputs.enable_network = true;
+        inputs.host_forwards = {""};
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL, "an empty specification is refused");
+    }
+}
+
 void carries_the_media_and_report_descriptors()
 {
     auto inputs = minimal_inputs();
@@ -213,6 +258,7 @@ int main(int argc, char **argv)
     passes_the_read_only_hint_only_when_requested();
     owns_the_strings_the_request_borrows();
     describes_the_persistent_disk();
+    places_host_forwards_in_the_session();
     carries_the_media_and_report_descriptors();
     rejects_paths_the_worker_would_reject();
     loads_a_worker_with_the_expected_contract(stubs);

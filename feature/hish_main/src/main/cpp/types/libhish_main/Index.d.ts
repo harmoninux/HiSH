@@ -11,6 +11,7 @@ export type NapiUmlOptions = {
   sharedFolderDir: string
   sharedFolderReadonly: boolean
   usershareEnabled: boolean
+  hostForwards: string[]
   filesDir: string
   cacheDir: string
 }

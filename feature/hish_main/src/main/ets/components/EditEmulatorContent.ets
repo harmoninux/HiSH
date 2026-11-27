@@ -184,9 +184,7 @@ export default struct EditEmulatorContent {
         Column() {
           SettingItem({
             title: $r('app.string.setting_port_mapping'),
-            subTitle: this.emulator.engine === 'uml'
-              ? $r('app.string.setting_port_mapping_uml_desc')
-              : $r('app.string.setting_port_mapping_desc')
+            subTitle: $r('app.string.setting_port_mapping_desc')
           })
           PortMappingEdit({
             items: this.portMappingItems,

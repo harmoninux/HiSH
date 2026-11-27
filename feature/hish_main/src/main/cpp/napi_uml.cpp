@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
@@ -33,6 +34,9 @@
 
 // Shared with napi_init.cpp (external linkage there).
 extern napi_threadsafe_function on_shutdown_callback;
+// napi_init.cpp: connects the terminal to the serial unix socket and bridges
+// it to serial_input_fd. QEMU's startVM spawns it; StartUmlVm does the same.
+void serial_output_worker(const char *unix_socket_path);
 
 namespace {
 
@@ -49,6 +53,10 @@ int uml_console_peer = -1;      // relay's end of the kernel console pair, guard
 std::atomic_bool uml_running{false};
 std::atomic_bool uml_stopping{false};
 std::atomic_bool uml_resize_pending{false};
+// Latest size the terminal asked for, kept even before the session can accept
+// it; StartUmlVm replays it once the kernel's mconsole socket appears.
+std::atomic<int> uml_console_rows{0};
+std::atomic<int> uml_console_cols{0};
 
 bool load_uml_worker()
 {
@@ -121,6 +129,45 @@ bool get_bool_opt(napi_env env, napi_value object, const char *key, bool fallbac
     bool result = fallback;
     napi_get_value_bool(env, value, &result);
     return result;
+}
+
+// Optional array of strings; absent leaves the list empty. Each entry is one
+// SLiRP host-forward specification, bounded by the worker ABI.
+bool get_string_array_opt(napi_env env, napi_value object, const char *key, std::vector<std::string> &values)
+{
+    napi_value name = nullptr;
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &name);
+    napi_get_property(env, object, name, &value);
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, value, &type) != napi_ok)
+        return false;
+    if (type == napi_undefined)
+        return true;
+    bool array = false;
+    uint32_t length = 0;
+    if (napi_is_array(env, value, &array) != napi_ok || !array ||
+        napi_get_array_length(env, value, &length) != napi_ok ||
+        length > HISH_UML_MAX_HOST_FORWARDS)
+        return false;
+    values.clear();
+    values.reserve(length);
+    for (uint32_t index = 0; index < length; ++index) {
+        napi_value item = nullptr;
+        napi_valuetype item_type = napi_undefined;
+        size_t size = 0;
+        if (napi_get_element(env, value, index, &item) != napi_ok ||
+            napi_typeof(env, item, &item_type) != napi_ok || item_type != napi_string ||
+            napi_get_value_string_utf8(env, item, nullptr, 0, &size) != napi_ok ||
+            size == 0 || size >= HISH_UML_MAX_HOST_FORWARD_BYTES)
+            return false;
+        std::string spec(size + 1, '\0');
+        if (napi_get_value_string_utf8(env, item, spec.data(), spec.size(), &size) != napi_ok)
+            return false;
+        spec.resize(size);
+        values.push_back(std::move(spec));
+    }
+    return true;
 }
 
 bool write_all(int fd, const unsigned char *data, size_t length)
@@ -276,7 +323,8 @@ bool IsUmlAvailable()
 }
 
 bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::string &shared_folder,
-    bool shared_readonly, bool usershare, const std::string &files_dir, const std::string &cache_dir)
+    bool shared_readonly, bool usershare, const std::vector<std::string> &host_forwards,
+    const std::string &files_dir, const std::string &cache_dir)
 {
 #ifdef __aarch64__
     bool expected = false;
@@ -333,7 +381,14 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
     const int listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un address{};
     address.sun_family = AF_UNIX;
-    if (listen_fd < 0 || serial_unix_socket.size() >= sizeof(address.sun_path) ||
+    // The terminal connects to this path; without sun_path the listener has no
+    // filesystem name and serial_output_worker never finds it.
+    const bool serial_path_fits = serial_unix_socket.size() < sizeof(address.sun_path);
+    if (serial_path_fits)
+        memcpy(address.sun_path, serial_unix_socket.c_str(), serial_unix_socket.size());
+    else
+        errno = ENAMETOOLONG;
+    if (listen_fd < 0 || !serial_path_fits ||
         bind(listen_fd, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)) != 0 ||
         listen(listen_fd, 1) != 0) {
         const int bind_errno = errno;
@@ -347,6 +402,14 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
         uml_running = false;
         return false;
     }
+
+    // The terminal side client: without it the serial socket stays unconnected
+    // and the WebView terminal never receives the hvc0 console.
+    std::thread serial_client([path = serial_unix_socket]() {
+        pthread_setname_np(pthread_self(), "uml-serial");
+        serial_output_worker(path.c_str());
+    });
+    serial_client.detach();
 
     // The worker borrows the request and its descriptors for the whole run.
     hish::UmlLaunchInputs inputs;
@@ -366,6 +429,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
     inputs.shared_folder_readonly = shared_readonly;
     inputs.enable_network = true;
     inputs.memory_mib = memory;
+    inputs.host_forwards = host_forwards;
     auto request = std::make_shared<hish::UmlLaunchRequest>();
     const int built = request->Build(inputs);
     if (built != 0) {
@@ -409,8 +473,40 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
     });
     watch.detach();
 
-    OH_LOG_INFO(LOG_APP, "startUmlVm: memory=%{public}dMiB shared=%{public}s ro=%{public}d usershare=%{public}d",
-        memory, shared_folder.c_str(), shared_readonly ? 1 : 0, usershare ? 1 : 0);
+    // The terminal's first fit usually runs before the kernel creates its
+    // mconsole socket, so the direct resize is refused. Apply the latest
+    // recorded size once the socket accepts commands. UML engine only; the
+    // QEMU engine keeps its ANSI size sequence.
+    std::thread resize_replay([management_dir] {
+        pthread_setname_np(pthread_self(), "uml-resize-init");
+        const std::string socket = management_dir + "/mconsole";
+        for (int attempt = 0; attempt < 200 && uml_running.load(); ++attempt) {
+            const int rows = uml_console_rows.load();
+            const int cols = uml_console_cols.load();
+            // The terminal may report its size after the socket appears, so
+            // wait for both instead of giving up when the size is not there
+            // yet.
+            if (rows > 0 && cols > 0 && access(socket.c_str(), F_OK) == 0) {
+                const std::string command =
+                    "winsize " + std::to_string(rows) + " " + std::to_string(cols);
+                std::string reply;
+                if (hish::UmlMconsoleRequest(management_dir, command, &reply) == 0 &&
+                    reply == "resized") {
+                    OH_LOG_INFO(LOG_APP,
+                        "initial console size rows=%{public}d cols=%{public}d applied", rows, cols);
+                    return;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (uml_running.load())
+            OH_LOG_WARN(LOG_APP, "initial console size was not applied");
+    });
+    resize_replay.detach();
+
+    OH_LOG_INFO(LOG_APP,
+        "startUmlVm: memory=%{public}dMiB shared=%{public}s ro=%{public}d usershare=%{public}d forwards=%{public}zu",
+        memory, shared_folder.c_str(), shared_readonly ? 1 : 0, usershare ? 1 : 0, host_forwards.size());
     return true;
 #else
     (void)serial_unix_socket;
@@ -466,6 +562,10 @@ int UmlResize(int rows, int cols)
 #ifdef __aarch64__
     if (rows <= 0 || cols <= 0 || rows > 65535 || cols > 65535)
         return -EINVAL;
+    // Record the size before the session check: the terminal's first fit runs
+    // while the session is still starting, and StartUmlVm replays it later.
+    uml_console_rows.store(rows);
+    uml_console_cols.store(cols);
     std::string directory;
     {
         std::lock_guard<std::mutex> lock(uml_state_mtx);
@@ -517,8 +617,14 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
     const auto usershare = get_bool_opt(env, args[0], "usershareEnabled", false);
     const auto files_dir = get_string_opt(env, args[0], "filesDir");
     const auto cache_dir = get_string_opt(env, args[0], "cacheDir");
+    std::vector<std::string> host_forwards;
+    if (!get_string_array_opt(env, args[0], "hostForwards", host_forwards)) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
     const bool started = StartUmlVm(socket_path, memory, shared_folder, shared_readonly, usershare,
-        files_dir, cache_dir);
+        host_forwards, files_dir, cache_dir);
     napi_value result = nullptr;
     napi_get_boolean(env, started, &result);
     return result;
