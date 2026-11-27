@@ -19,6 +19,7 @@ interface Emulator {
   rootVda: string,
   rootFilesystem: string
   sharedFolderReadonly: boolean
+  engine: string // 'qemu' | 'uml'
 }
 
 const defaultRootfs: RootFilesystem = {
@@ -36,7 +37,8 @@ const defaultEmulator: Emulator = {
   portMapping: [],
   rootVda: '/dev/sda',
   rootFilesystem: 'vm/rootfs_aarch64.qcow2',
-  sharedFolderReadonly: false
+  sharedFolderReadonly: false,
+  engine: 'qemu'
 }
 
 export { Emulator, PortMapping, RootFilesystem, defaultEmulator, defaultRootfs }
