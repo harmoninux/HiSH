@@ -3,6 +3,7 @@ import { CustomContentDialog } from '@kit.ArkUI'
 import QemuAgent, { CpuStats } from '../lib/QemuAgent'
 import { QemuAgentManager, AgentPriority } from '../lib/QemuAgentManager'
 import appOption from '../model/appOption'
+import { Emulator } from '../model/Emulator'
 import { util } from '@kit.ArkTS'
 
 const DOMAIN = 0x0000
@@ -292,6 +293,8 @@ export struct VmStatusBar {
   private async forceReconnectAgent() {
     // 防止重复点击
     if (this.isForceReconnecting) return
+    // UML 引擎无 Agent 可连
+    if (this.currentEngine() === 'uml') return
     this.isForceReconnecting = true
 
     hilog.info(DOMAIN, 'VmStatusBar', '开始强制重连 Agent (通过 Manager)...')
@@ -355,9 +358,24 @@ export struct VmStatusBar {
     }
   }
 
+  /**
+   * 当前运行模拟器的引擎（'qemu' | 'uml'）。读取不到时按 qemu 处理。
+   */
+  private currentEngine(): string {
+    const id = AppStorage.get(appOption.currentRunningEmulator) as string | undefined
+    const emulators = (AppStorage.get(appOption.emulators) as Emulator[] | undefined) ?? []
+    return emulators.find((it: Emulator) => it.id === id)?.engine ?? 'qemu'
+  }
+
   async refreshStatus(externalAgent: QemuAgent | null = null) {
     // 电源管理优先级最高，直接返回
     if (this.isPowerManagementOpen) return
+
+    // UML 引擎暂无 QGA/QMP 通道，B1 跳过资源监控轮询
+    if (this.currentEngine() === 'uml') {
+      this.status.agentConnected = false
+      return
+    }
 
     if (!this.isComponentActive || this.isRefreshing) return
     // 只有关机和暂停状态不刷新，其他状态（包括 REBOOTING、ABNORMAL）都尝试刷新

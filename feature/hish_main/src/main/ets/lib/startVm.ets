@@ -1,8 +1,11 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { bundleManager } from '@kit.AbilityKit'
+import { hilog } from '@kit.PerformanceAnalysisKit'
 import napi from 'libhish_main.so'
 import { defaultEmulator, PortMapping } from '../model/Emulator'
 import deviceInfo from '@ohos.deviceInfo'
+
+const DOMAIN = 0x0000
 
 interface VmOptions {
   baseDir: string
@@ -21,9 +24,40 @@ interface VmOptions {
   vncEnabled: boolean
   vncPortMode: string  // 'local' | 'lan'
   vncPort: number      // VNC port number (e.g. 5900)
+  engine: string       // 'qemu' | 'uml'
+  filesDir: string     // 应用数据目录（UML 引擎磁盘/资产位置）
+  cacheDir: string     // 应用缓存目录（UML mconsole 管理目录位置）
+}
+
+// UML 引擎 B1 只带 2 GiB 以内的实测内存窗口档位（设计文档 builder-check 裁决 3）
+function clampUmlMemory(memory: number): number {
+  return memory <= 512 ? 512 : memory <= 1024 ? 1024 : 2048
+}
+
+function startUmlVm(options: VmOptions): boolean {
+  if (fs.accessSync(options.serialUnixSocket, fs.AccessModeType.EXIST)) {
+    fs.unlinkSync(options.serialUnixSocket)
+  }
+  const clamped = clampUmlMemory(options.memory)
+  if (clamped !== options.memory) {
+    hilog.info(DOMAIN, 'testTag', 'UML engine clamps memory %{public}d to %{public}d MiB', options.memory, clamped)
+  }
+  const usershare: boolean = deviceInfo.deviceType === '2in1'
+  return napi.startUmlVm({
+    serialUnixSocket: options.serialUnixSocket,
+    memory: clamped,
+    sharedFolderDir: options.sharedFolder ?? '',
+    sharedFolderReadonly: options.sharedFolderReadonly,
+    usershareEnabled: usershare,
+    filesDir: options.filesDir,
+    cacheDir: options.cacheDir
+  }) === true
 }
 
 function startVm(options: VmOptions): boolean {
+  if (options.engine === 'uml') {
+    return startUmlVm(options)
+  }
   const root = options.rootVda ? options.rootVda : defaultEmulator.rootVda;
   const sharedFolderOption = options.sharedFolderReadonly ? ",readonly" : ""
 

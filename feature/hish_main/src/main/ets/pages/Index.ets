@@ -234,7 +234,8 @@ struct PcIndex {
             portMapping: [],
             rootVda: '/dev/sda',
             rootFilesystem: '',
-            sharedFolderReadonly: false
+            sharedFolderReadonly: false,
+            engine: 'qemu'
           }
           this.openEditEmulatorDialog(emulatorToEdit, true)
         })
@@ -251,7 +252,8 @@ struct PcIndex {
       portMapping: item.portMapping,
       rootVda: item.rootVda,
       rootFilesystem: item.rootFilesystem,
-      sharedFolderReadonly: item.sharedFolderReadonly
+      sharedFolderReadonly: item.sharedFolderReadonly,
+      engine: item.engine
     };
     const controller = new CustomDialogController({
       builder: CustomContentDialog({

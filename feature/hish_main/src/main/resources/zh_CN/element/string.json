@@ -1731,6 +1731,18 @@
     {
       "name": "guest_status_bar_toast",
       "value": "开启“状态栏”需要确保模拟器中的 qemu-guest-agent 正常运行"
+    },
+    {
+      "name": "setting_engine",
+      "value": "引擎"
+    },
+    {
+      "name": "setting_engine_desc",
+      "value": "选择模拟引擎"
+    },
+    {
+      "name": "setting_port_mapping_uml_desc",
+      "value": "端口转发仅 QEMU 引擎支持"
     }
   ]
 }

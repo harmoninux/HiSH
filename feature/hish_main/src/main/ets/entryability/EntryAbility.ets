@@ -129,6 +129,7 @@ export default class EntryAbility extends UIAbility {
 
     const vmBaseDir = AppStorage.get(appOption.vmBaseDir) as string
     const kernelFile = AppStorage.get(appOption.kernel) as string
+    const appFilesDir = AppStorage.get(appOption.appFilesDir) as string
 
     const portUsed = portMappingRaw.map((it): number => it.host!!).filter((p): boolean => napi.checkPortUsed(p))
     const portMapping = portMappingRaw.filter((it): boolean => portUsed.indexOf(it.host!!) < 0)
@@ -166,7 +167,10 @@ export default class EntryAbility extends UIAbility {
       qgaUnixSocket,
       vncEnabled,
       vncPortMode,
-      vncPort
+      vncPort,
+      engine: emulatorToStart.engine ?? 'qemu',
+      filesDir: appFilesDir,
+      cacheDir: appTempDir as string
     })
 
     if (vmStarted) {
@@ -250,6 +254,12 @@ export default class EntryAbility extends UIAbility {
 
     const emulators =
       JSON.parse(await appPref.get(appOption.emulators, JSON.stringify([defaultEmulator])) as string) as Emulator[]
+    // 旧版本持久化数据没有 engine 字段，缺省补 'qemu'
+    emulators.forEach((it: Emulator) => {
+      if (it.engine === undefined || it.engine === '') {
+        it.engine = 'qemu'
+      }
+    })
     AppStorage.setOrCreate(appOption.emulators, emulators)
     const rootFilesystems =
       JSON.parse(await appPref.get(appOption.rootFilesystems,
@@ -288,6 +298,11 @@ export default class EntryAbility extends UIAbility {
     this.extractVmResourceFile(appContext, 'vm/rootfs_aarch64.qcow2', 'roots/rootfs_aarch64.qcow2', forceOverride);
     this.extractVmResourceFile(appContext, 'vm/kernel_aarch64', 'vm/kernel_aarch64', forceOverride);
     this.extractVmResourceFile(appContext, 'vm/efi-virtio.rom', 'vm/efi-virtio.rom', forceOverride);
+    // UML 引擎资产（rawfile 缺失时跳过；gz 保持压缩态，由 worker 解开成稀疏盘）
+    this.extractVmResourceFile(appContext, 'vm/uml/hish-alpine-initramfs.cpio.gz',
+      'vm/uml/hish-alpine-initramfs.cpio.gz', forceOverride);
+    this.extractVmResourceFile(appContext, 'vm/uml/hish-alpine.img.gz',
+      'vm/uml/hish-alpine.img.gz', forceOverride);
 
     // 确保 keymaps 目录存在
     const keymapsDir = vmBaseDir + '/keymaps';

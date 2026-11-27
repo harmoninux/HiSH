@@ -1735,6 +1735,18 @@
     {
       "name": "agent_connecting_tips",
       "value": "Attempting to connect to qemu-guest-agent...\nIf it takes too long to connect, please check if the qemu-guest-agent inside the emulator is running properly"
+    },
+    {
+      "name": "setting_engine",
+      "value": "Engine"
+    },
+    {
+      "name": "setting_engine_desc",
+      "value": "Select the VM engine"
+    },
+    {
+      "name": "setting_port_mapping_uml_desc",
+      "value": "Port forwarding requires the QEMU engine"
     }
   ]
 }

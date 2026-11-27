@@ -348,7 +348,8 @@ export default struct EmulatorListGrid {
         portMapping: src.portMapping,
         rootVda: src.rootVda,
         rootFilesystem: target,
-        sharedFolderReadonly: src.sharedFolderReadonly
+        sharedFolderReadonly: src.sharedFolderReadonly,
+        engine: src.engine
       }
       this.emulators.push(emulator)
 

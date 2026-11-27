@@ -5,7 +5,21 @@ export type NapiVmOptions = {
   supportJit: boolean
 }
 
+export type NapiUmlOptions = {
+  serialUnixSocket: string
+  memory: number
+  sharedFolderDir: string
+  sharedFolderReadonly: boolean
+  usershareEnabled: boolean
+  filesDir: string
+  cacheDir: string
+}
+
 export const startVM: (options: NapiVmOptions) => boolean;
+export const startUmlVm: (options: NapiUmlOptions) => boolean;
+export const stopUmlVm: () => boolean;
+export const umlResize: (rows: number, cols: number) => number;
+export const isUmlAvailable: () => boolean;
 export const onData: (callback: (ArrayBuffer) => void) => void;
 export const onShutdown: (callback: () => void) => void;
 export const sendInput: (content: ArrayBuffer) => void;

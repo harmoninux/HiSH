@@ -5,6 +5,7 @@ import napi from 'libhish_main.so';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard, deviceInfo } from '@kit.BasicServicesKit'
 import appOption, { CursorShape, savePreference, UserFont, UserFontData } from '../model/appOption';
+import { Emulator } from '../model/Emulator';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import stringToArrayBuffer from '../lib/stringToArrayBuffer';
@@ -418,7 +419,19 @@ export default struct WebTerminal {
     if (this.resizeTimeout !== undefined) {
       clearTimeout(this.resizeTimeout!!)
     }
+    // UML 引擎的 hvc0 行列同步走 mconsole winsize（设计文档裁决 5/6）；
+    // QEMU 沿用 ANSI 终端尺寸转义序列
+    if (this.currentEngine() === 'uml') {
+      this.resizeTimeout = setTimeout(() => napi.umlResize(height, width), 100)
+      return
+    }
     this.resizeTimeout = setTimeout(() => this.sendInput('\x1b' + `[8;${height};${width}t`), 100)
+  }
+
+  private currentEngine(): string {
+    const id = AppStorage.get(appOption.currentRunningEmulator) as string | undefined
+    const emulators = (AppStorage.get(appOption.emulators) as Emulator[] | undefined) ?? []
+    return emulators.find((it: Emulator) => it.id === id)?.engine ?? 'qemu'
   }
 
   // 性能优化：输出缓冲区

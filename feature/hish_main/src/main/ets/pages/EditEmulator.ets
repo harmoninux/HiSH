@@ -24,7 +24,8 @@ export struct EditEmulator {
         portMapping: [],
         rootVda: '/dev/sda',
         rootFilesystem: '',
-        sharedFolderReadonly: false
+        sharedFolderReadonly: false,
+        engine: 'qemu'
       }
     } else {
       this.emulator = {
@@ -36,7 +37,8 @@ export struct EditEmulator {
         portMapping: found.portMapping,
         rootVda: found.rootVda,
         rootFilesystem: found.rootFilesystem,
-        sharedFolderReadonly: found.sharedFolderReadonly
+        sharedFolderReadonly: found.sharedFolderReadonly,
+        engine: found.engine
       }
     }
   }

@@ -1,4 +1,5 @@
 import { cpuOptions, getCpuCount, getMemSize, memOptions } from "../lib/systemProfile"
+import napi from 'libhish_main.so'
 import { defaultEmulator, defaultRootfs, Emulator, RootFilesystem } from "../model/Emulator"
 import { PortMappingEdit, PortMappingItem } from "./PortMappingEdit"
 import ReactiveGrid from "./ReactiveGrid"
@@ -16,6 +17,7 @@ export default struct EditEmulatorContent {
   blockStyle: SettingBlockStyle = new SettingBlockStyle()
   @State cpuOptions: SelectOption[] = []
   @State memOptions: SelectOption[] = []
+  @State engineOptions: SelectOption[] = []
   @State isCreate: boolean = true
   @State rootFilesystemOptions: SelectOption[] = []
   @State selectedRootfs: string = defaultRootfs.name
@@ -32,8 +34,11 @@ export default struct EditEmulatorContent {
     const cpuCount = getCpuCount()
     this.cpuOptions = cpuOptions.filter(c => c <= cpuCount).map(c => ({ value: c.toString() } as SelectOption))
 
-    const memSize = getMemSize()
-    this.memOptions = memOptions.filter(c => c < memSize).map(c => ({ value: c.toString() } as SelectOption))
+    this.engineOptions = (napi.isUmlAvailable() ? ['qemu', 'uml'] : ['qemu'])
+      .map(value => ({ value } as SelectOption))
+    this.refreshMemOptions()
+
+    this.portMappingItems =
 
     this.portMappingItems =
       this.emulator.portMapping.map(it => ({ id: util.generateRandomUUID(), model: it } as PortMappingItem))
@@ -43,6 +48,30 @@ export default struct EditEmulatorContent {
 
     const emulators = AppStorage.get(appOption.emulators) as Emulator[]
     this.isCreate = emulators.findIndex(it => it.id === this.emulator.id) < 0
+  }
+
+  // UML 引擎 B1 只有实测过的 2 GiB 内内存窗口档位（设计文档裁决 3）
+  private refreshMemOptions(): void {
+    if (this.emulator.engine === 'uml') {
+      this.memOptions = [512, 1024, 2048].map(c => ({ value: c.toString() } as SelectOption))
+      if (this.emulator.memory > 2048) {
+        this.emulator.memory = 2048
+      }
+      return
+    }
+    const memSize = getMemSize()
+    this.memOptions = memOptions.filter(c => c < memSize).map(c => ({ value: c.toString() } as SelectOption))
+  }
+
+  @Builder
+  private engineSetting() {
+    Select(this.engineOptions)
+      .width(100)
+      .value(this.emulator.engine === 'uml' ? 'uml' : 'qemu')
+      .onSelect((_i, value) => {
+        this.emulator.engine = value
+        this.refreshMemOptions()
+      })
   }
 
   @Builder
@@ -110,6 +139,14 @@ export default struct EditEmulatorContent {
       BlockTitle({ content: $r("app.string.setting_block_system") })
       Column() {
         SettingItem({
+          title: $r('app.string.setting_engine'),
+          subTitle: $r('app.string.setting_engine_desc'),
+          content: () => {
+            this.engineSetting()
+          }
+        })
+
+        SettingItem({
           title: $r('app.string.setting_cpu'),
           subTitle: $r('app.string.setting_cpu_desc'),
           content: () => {
@@ -127,7 +164,8 @@ export default struct EditEmulatorContent {
       }
       .attributeModifier(this.blockStyle)
 
-      if (this.isCreate) {
+      if (this.isCreate && this.emulator.engine !== 'uml') {
+        // UML 引擎使用内置 Alpine 种子盘，不走 qcow2 rootfs 池（设计文档「根文件系统与迁移」）
         BlockTitle({ content: $r('app.string.setting_block_image') })
         Column() {
           SettingItem({
@@ -146,7 +184,9 @@ export default struct EditEmulatorContent {
         Column() {
           SettingItem({
             title: $r('app.string.setting_port_mapping'),
-            subTitle: $r('app.string.setting_port_mapping_desc')
+            subTitle: this.emulator.engine === 'uml'
+              ? $r('app.string.setting_port_mapping_uml_desc')
+              : $r('app.string.setting_port_mapping_desc')
           })
           PortMappingEdit({
             items: this.portMappingItems,
