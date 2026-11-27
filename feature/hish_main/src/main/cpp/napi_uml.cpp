@@ -1,0 +1,570 @@
+// HiSH UML launcher (engine=uml). MIT glue between the terminal and the
+// uml-ohos shell worker (libuml_shell_worker.so), which is loaded at runtime
+// through the launch ABI declared in deps/uml/abi. The worker owns disk
+// expansion, kernel loading and the session; this file owns the console
+// relay, the management console and the shutdown ladder.
+#include "include/napi_uml.hpp"
+
+#include "include/uml_console_filter.hpp"
+#include "include/uml_launch.hpp"
+#include "include/uml_mconsole.hpp"
+#include "include/uml_shutdown.hpp"
+#include "uml_worker_contract.h"
+
+#include <hilog/log.h>
+
+#include <atomic>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <poll.h>
+#include <pthread.h>
+#include <string>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+// Shared with napi_init.cpp (external linkage there).
+extern napi_threadsafe_function on_shutdown_callback;
+
+namespace {
+
+// Name the HiSH seed expands to; the same file is reused on every boot.
+constexpr const char *kUmlDiskName = "hish-alpine-v1.img";
+constexpr uint64_t kUmlDiskBytes = 1ULL << 30;
+// Each rung of the shutdown ladder waits this long for the guest to end.
+constexpr int kUmlStopWaitMs = 8000;
+
+std::mutex uml_state_mtx;
+hish::UmlShellWorker uml_worker;
+std::string uml_management_dir; // guarded by uml_state_mtx
+int uml_console_peer = -1;      // relay's end of the kernel console pair, guarded by uml_state_mtx
+std::atomic_bool uml_running{false};
+std::atomic_bool uml_stopping{false};
+std::atomic_bool uml_resize_pending{false};
+
+bool load_uml_worker()
+{
+#ifdef __aarch64__
+    std::lock_guard<std::mutex> lock(uml_state_mtx);
+    if (uml_worker.entry != nullptr)
+        return true;
+    const int error = hish::LoadShellWorker("libuml_shell_worker.so",
+        {HISH_UML_LAUNCH_SHA256, HISH_UML_IMPORTS_SHA256}, uml_worker);
+    if (error != 0) {
+        OH_LOG_ERROR(LOG_APP, "libuml_shell_worker.so rejected: errno=%{public}d", -error);
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+int open_directory(const std::string &path)
+{
+    if (path.empty())
+        return -1;
+    return open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+uint64_t fd_size(int fd)
+{
+    struct stat status{};
+    return fstat(fd, &status) == 0 && status.st_size > 0 ? static_cast<uint64_t>(status.st_size) : 0ULL;
+}
+
+std::string get_string_opt(napi_env env, napi_value object, const char *key)
+{
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &value);
+    napi_get_property(env, object, value, &value);
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, value, &type) != napi_ok || type != napi_string)
+        return {};
+    size_t size = 0;
+    napi_get_value_string_utf8(env, value, nullptr, 0, &size);
+    std::string result(size, '\0');
+    napi_get_value_string_utf8(env, value, result.data(), size + 1, &size);
+    result.resize(size);
+    return result;
+}
+
+int get_int_opt(napi_env env, napi_value object, const char *key, int fallback)
+{
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &value);
+    napi_get_property(env, object, value, &value);
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, value, &type) != napi_ok || type != napi_number)
+        return fallback;
+    double number = 0;
+    napi_get_value_double(env, value, &number);
+    return static_cast<int>(number);
+}
+
+bool get_bool_opt(napi_env env, napi_value object, const char *key, bool fallback)
+{
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, key, NAPI_AUTO_LENGTH, &value);
+    napi_get_property(env, object, value, &value);
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, value, &type) != napi_ok || type != napi_boolean)
+        return fallback;
+    bool result = fallback;
+    napi_get_value_bool(env, value, &result);
+    return result;
+}
+
+bool write_all(int fd, const unsigned char *data, size_t length)
+{
+    while (length > 0) {
+        const ssize_t sent = write(fd, data, length);
+        if (sent < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                return false;
+            pollfd writable{fd, POLLOUT, 0};
+            if (poll(&writable, 1, -1) < 0 && errno != EINTR)
+                return false;
+            continue;
+        }
+        data += sent;
+        length -= static_cast<size_t>(sent);
+    }
+    return true;
+}
+
+/* Bridge one terminal client to the kernel console. User input passes the
+ * launcher-command filter first. */
+void PumpClient(int client, int kernel_fd, hish::UmlConsoleFilter &filter)
+{
+    unsigned char buffer[2048];
+    std::vector<unsigned char> passthrough;
+    for (;;) {
+        struct pollfd fds[2] = {{client, POLLIN, 0}, {kernel_fd, POLLIN, 0}};
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            return;
+        }
+        if (fds[0].revents != 0) {
+            const ssize_t got = read(client, buffer, sizeof(buffer));
+            if (got < 0 && errno == EINTR)
+                continue;
+            if (got <= 0)
+                return;
+            passthrough.clear();
+            filter.Feed(buffer, static_cast<size_t>(got), passthrough);
+            if (!passthrough.empty() && !write_all(kernel_fd, passthrough.data(), passthrough.size()))
+                return;
+        }
+        if (fds[1].revents != 0) {
+            const ssize_t got = read(kernel_fd, buffer, sizeof(buffer));
+            if (got < 0 && errno == EINTR)
+                continue;
+            if (got <= 0)
+                return;
+            if (!write_all(client, buffer, static_cast<size_t>(got)))
+                return;
+        }
+    }
+}
+
+/* Accept serial-unix-socket clients and bridge them to the kernel console
+ * socketpair end. A client disconnect only ends that client; the kernel keeps
+ * running and the next connection takes over. */
+void RelayConsole(int listen_fd, int kernel_fd)
+{
+    {
+        std::lock_guard<std::mutex> lock(uml_state_mtx);
+        uml_console_peer = kernel_fd;
+    }
+    hish::UmlConsoleFilter filter(
+        [](const std::string &) {
+            // The relay thread must keep pumping while the guest shuts down.
+            std::thread([] { StopUmlVm(); }).detach();
+        },
+        [](const std::string &command) {
+            OH_LOG_WARN(LOG_APP, "console command not supported: %{public}s", command.c_str());
+        });
+    for (;;) {
+        struct pollfd fds[2] = {{listen_fd, POLLIN, 0}, {kernel_fd, POLLIN, 0}};
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (fds[1].revents & (POLLHUP | POLLERR))
+            break; // kernel side closed: the session is ending
+        if (!(fds[0].revents & POLLIN))
+            continue;
+        int client = accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
+        if (client < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        OH_LOG_INFO(LOG_APP, "console client connected: fd=%{public}d", client);
+        PumpClient(client, kernel_fd, filter);
+        close(client);
+        OH_LOG_INFO(LOG_APP, "console client disconnected: fd=%{public}d", client);
+    }
+    {
+        std::lock_guard<std::mutex> lock(uml_state_mtx);
+        uml_console_peer = -1;
+    }
+    close(listen_fd);
+    close(kernel_fd);
+    OH_LOG_INFO(LOG_APP, "console relay finished");
+}
+
+/* The worker reports the session result on result_fd and closes nothing: the
+ * launcher owns that descriptor, so EOF also arrives when no report comes. */
+void WatchExitReport(int result_fd)
+{
+    HishUmlExitReport report{};
+    auto *bytes = reinterpret_cast<char *>(&report);
+    size_t offset = 0;
+    while (offset < sizeof(report)) {
+        const ssize_t got = read(result_fd, bytes + offset, sizeof(report) - offset);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
+        offset += static_cast<size_t>(got);
+    }
+    close(result_fd);
+    uml_running = false;
+    if (offset == sizeof(report) && report.version == HISH_UML_REPORT_VERSION) {
+        OH_LOG_INFO(LOG_APP, "UML session ended: errno=%{public}d entry=%{public}d shutdown=%{public}d",
+            report.error, report.entry, report.shutdown);
+    } else {
+        OH_LOG_WARN(LOG_APP, "UML session report unusable: %{public}zu/%{public}zu bytes", offset,
+            sizeof(report));
+    }
+    if (on_shutdown_callback != nullptr)
+        napi_call_threadsafe_function(on_shutdown_callback, nullptr, napi_tsfn_nonblocking);
+}
+
+int mconsole_call(const std::string &directory, std::string_view action)
+{
+    std::string reply;
+    const int error = hish::UmlMconsoleRequest(directory, action, &reply);
+    OH_LOG_INFO(LOG_APP, "mconsole %{public}s: errno=%{public}d reply=%{public}s", std::string(action).c_str(),
+        error, reply.c_str());
+    if (error != 0)
+        return error;
+    if (action == "sysrq i" && reply != "sysrq i ok")
+        return -EPROTO;
+    return 0;
+}
+
+} // namespace
+
+bool IsUmlAvailable()
+{
+    return load_uml_worker();
+}
+
+bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::string &shared_folder,
+    bool shared_readonly, bool usershare, const std::string &files_dir, const std::string &cache_dir)
+{
+#ifdef __aarch64__
+    bool expected = false;
+    if (!uml_running.compare_exchange_strong(expected, true)) {
+        OH_LOG_ERROR(LOG_APP, "an UML session is already running");
+        return false;
+    }
+    if (!load_uml_worker()) {
+        uml_running = false;
+        return false;
+    }
+
+    // The kernel creates <management_dir>/mconsole; drop a stale one.
+    auto management_dir = cache_dir + "/uml-management";
+    if (mkdir(management_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+        OH_LOG_ERROR(LOG_APP, "mkdir uml-management failed: errno=%{public}d", errno);
+        uml_running = false;
+        return false;
+    }
+    unlink((management_dir + "/mconsole").c_str());
+
+    const int initramfs_fd = open((files_dir + "/vm/uml/hish-alpine-initramfs.cpio.gz").c_str(),
+        O_RDONLY | O_CLOEXEC);
+    if (initramfs_fd < 0) {
+        OH_LOG_ERROR(LOG_APP, "open initramfs failed: errno=%{public}d", errno);
+        uml_running = false;
+        return false;
+    }
+    int seed_fd = open((files_dir + "/vm/uml/hish-alpine.img.gz").c_str(), O_RDONLY | O_CLOEXEC);
+    if (seed_fd < 0)
+        OH_LOG_WARN(LOG_APP, "open disk seed failed (keep existing image): errno=%{public}d", errno);
+
+    const int share_fds[HISH_UML_SHARE_SLOTS] = {
+        open_directory(shared_folder),
+        usershare ? open_directory("/storage/Users/currentUser") : -1,
+    };
+    if (!shared_folder.empty() && share_fds[0] < 0)
+        OH_LOG_WARN(LOG_APP, "open shared folder failed: errno=%{public}d", errno);
+
+    int console_pair[2] = {-1, -1};
+    int result_pair[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, console_pair) != 0 ||
+        socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, result_pair) != 0) {
+        OH_LOG_ERROR(LOG_APP, "socketpair failed: errno=%{public}d", errno);
+        for (const int fd : {initramfs_fd, seed_fd, share_fds[0], share_fds[1]})
+            if (fd >= 0)
+                close(fd);
+        uml_running = false;
+        return false;
+    }
+
+    if (access(serial_unix_socket.c_str(), F_OK) == 0)
+        unlink(serial_unix_socket.c_str());
+    const int listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (listen_fd < 0 || serial_unix_socket.size() >= sizeof(address.sun_path) ||
+        bind(listen_fd, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)) != 0 ||
+        listen(listen_fd, 1) != 0) {
+        const int bind_errno = errno;
+        OH_LOG_ERROR(LOG_APP, "bind/listen serial socket failed: errno=%{public}d", bind_errno);
+        if (listen_fd >= 0)
+            close(listen_fd);
+        for (const int fd : {console_pair[0], console_pair[1], result_pair[0], result_pair[1], initramfs_fd,
+                 seed_fd, share_fds[0], share_fds[1]})
+            if (fd >= 0)
+                close(fd);
+        uml_running = false;
+        return false;
+    }
+
+    // The worker borrows the request and its descriptors for the whole run.
+    hish::UmlLaunchInputs inputs;
+    inputs.console_fd = console_pair[0];
+    inputs.initramfs_fd = initramfs_fd;
+    inputs.initramfs_length = fd_size(initramfs_fd);
+    inputs.report_fd = result_pair[0];
+    inputs.cache_dir = cache_dir;
+    inputs.management_dir = management_dir;
+    inputs.disk_directory = files_dir + "/vm/uml";
+    inputs.disk_name = kUmlDiskName;
+    inputs.disk_seed_fd = seed_fd;
+    inputs.disk_seed_length = seed_fd >= 0 ? fd_size(seed_fd) : 0ULL;
+    inputs.disk_size = kUmlDiskBytes;
+    inputs.share_fds[0] = share_fds[0];
+    inputs.share_fds[1] = share_fds[1];
+    inputs.shared_folder_readonly = shared_readonly;
+    inputs.enable_network = true;
+    inputs.memory_mib = memory;
+    auto request = std::make_shared<hish::UmlLaunchRequest>();
+    const int built = request->Build(inputs);
+    if (built != 0) {
+        OH_LOG_ERROR(LOG_APP, "launch request refused: errno=%{public}d", -built);
+        close(listen_fd);
+        for (const int fd : {console_pair[0], console_pair[1], result_pair[0], result_pair[1], initramfs_fd,
+                 seed_fd, share_fds[0], share_fds[1]})
+            if (fd >= 0)
+                close(fd);
+        uml_running = false;
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(uml_state_mtx);
+        uml_management_dir = management_dir;
+    }
+
+    std::thread launch([request, entry = uml_worker.entry, console = console_pair[0], result = result_pair[0],
+                           initramfs_fd, seed_fd, share_c = share_fds[0], share_z = share_fds[1]]() {
+        pthread_setname_np(pthread_self(), "uml-launcher");
+        entry(request->get());
+        // Descriptors the kernel no longer needs; EOF on the report end tells
+        // the watcher when no report was written.
+        for (const int fd : {console, result, initramfs_fd, share_c, share_z})
+            if (fd >= 0)
+                close(fd);
+        if (seed_fd >= 0)
+            close(seed_fd);
+    });
+    launch.detach();
+
+    std::thread relay([listen_fd, kernel_fd = console_pair[1]]() {
+        pthread_setname_np(pthread_self(), "uml-console");
+        RelayConsole(listen_fd, kernel_fd);
+    });
+    relay.detach();
+
+    std::thread watch([result_fd = result_pair[1]]() {
+        pthread_setname_np(pthread_self(), "uml-watch");
+        WatchExitReport(result_fd);
+    });
+    watch.detach();
+
+    OH_LOG_INFO(LOG_APP, "startUmlVm: memory=%{public}dMiB shared=%{public}s ro=%{public}d usershare=%{public}d",
+        memory, shared_folder.c_str(), shared_readonly ? 1 : 0, usershare ? 1 : 0);
+    return true;
+#else
+    (void)serial_unix_socket;
+    (void)memory;
+    (void)shared_folder;
+    (void)shared_readonly;
+    (void)usershare;
+    (void)files_dir;
+    (void)cache_dir;
+    OH_LOG_ERROR(LOG_APP, "UML engine requires arm64-v8a");
+    return false;
+#endif
+}
+
+bool StopUmlVm()
+{
+#ifdef __aarch64__
+    if (!uml_running.load())
+        return true;
+    bool expected = false;
+    if (!uml_stopping.compare_exchange_strong(expected, true))
+        return true; // a shutdown is already in progress
+    std::string directory;
+    {
+        std::lock_guard<std::mutex> lock(uml_state_mtx);
+        directory = uml_management_dir;
+    }
+    const hish::UmlShutdownHooks hooks{
+        [directory](std::string_view action) { return mconsole_call(directory, action); },
+        [] { return uml_running.load(); },
+        [](int milliseconds) {
+            timespec slice{milliseconds / 1000, (milliseconds % 1000) * 1000000L};
+            nanosleep(&slice, nullptr);
+        }};
+    const int rung = hish::UmlRunShutdownLadder(hooks, kUmlStopWaitMs);
+    OH_LOG_INFO(LOG_APP, "stopUmlVm: rung=%{public}d", rung);
+    if (rung < 0) {
+        // The guest ignored both requests: end the kernel run from the host.
+        OH_LOG_WARN(LOG_APP, "guest outlived the shutdown ladder; dropping the console");
+        std::lock_guard<std::mutex> lock(uml_state_mtx);
+        if (uml_console_peer >= 0)
+            shutdown(uml_console_peer, SHUT_RDWR);
+    }
+    uml_stopping = false;
+    return true;
+#else
+    return false;
+#endif
+}
+
+int UmlResize(int rows, int cols)
+{
+#ifdef __aarch64__
+    if (rows <= 0 || cols <= 0 || rows > 65535 || cols > 65535)
+        return -EINVAL;
+    std::string directory;
+    {
+        std::lock_guard<std::mutex> lock(uml_state_mtx);
+        directory = uml_management_dir;
+    }
+    if (directory.empty() || !uml_running.load())
+        return -ENOTCONN;
+    bool expected = false;
+    if (!uml_resize_pending.compare_exchange_strong(expected, true))
+        return -EAGAIN; // the pending resize picks up the latest size
+    try {
+        std::thread([directory, rows, cols] {
+            const std::string command = "winsize " + std::to_string(rows) + " " + std::to_string(cols);
+            std::string reply;
+            const int error = hish::UmlMconsoleRequest(directory, command, &reply);
+            if (error != 0 || reply != "resized")
+                OH_LOG_WARN(LOG_APP, "hvc resize failed: errno=%{public}d reply=%{public}s", error,
+                    reply.c_str());
+            uml_resize_pending = false;
+        }).detach();
+    } catch (...) {
+        uml_resize_pending = false;
+        return -EAGAIN;
+    }
+    return 0;
+#else
+    (void)rows;
+    (void)cols;
+    return -ENOTSUP;
+#endif
+}
+
+// N-API wrappers -----------------------------------------------------------
+
+napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+    const auto socket_path = get_string_opt(env, args[0], "serialUnixSocket");
+    const auto memory = get_int_opt(env, args[0], "memory", 1024);
+    const auto shared_folder = get_string_opt(env, args[0], "sharedFolderDir");
+    const auto shared_readonly = get_bool_opt(env, args[0], "sharedFolderReadonly", false);
+    const auto usershare = get_bool_opt(env, args[0], "usershareEnabled", false);
+    const auto files_dir = get_string_opt(env, args[0], "filesDir");
+    const auto cache_dir = get_string_opt(env, args[0], "cacheDir");
+    const bool started = StartUmlVm(socket_path, memory, shared_folder, shared_readonly, usershare,
+        files_dir, cache_dir);
+    napi_value result = nullptr;
+    napi_get_boolean(env, started, &result);
+    return result;
+}
+
+napi_value UmlStopVmWrap(napi_env env, napi_callback_info)
+{
+    // The ladder waits for the guest; never block the JS thread on it.
+    bool queued = true;
+#ifdef __aarch64__
+    if (uml_running.load()) {
+        try {
+            std::thread([] { StopUmlVm(); }).detach();
+        } catch (...) {
+            queued = false;
+        }
+    }
+#endif
+    napi_value result = nullptr;
+    napi_get_boolean(env, queued, &result);
+    return result;
+}
+
+napi_value UmlResizeWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    napi_valuetype t0 = napi_undefined;
+    napi_valuetype t1 = napi_undefined;
+    double rows = -1;
+    double cols = -1;
+    if (argc == 2 && napi_typeof(env, argv[0], &t0) == napi_ok && t0 == napi_number &&
+        napi_typeof(env, argv[1], &t1) == napi_ok && t1 == napi_number) {
+        napi_get_value_double(env, argv[0], &rows);
+        napi_get_value_double(env, argv[1], &cols);
+    }
+    const int error = UmlResize(static_cast<int>(rows), static_cast<int>(cols));
+    napi_value result = nullptr;
+    napi_create_double(env, error, &result);
+    return result;
+}
+
+napi_value UmlAvailableWrap(napi_env env, napi_callback_info)
+{
+    napi_value result = nullptr;
+    napi_get_boolean(env, IsUmlAvailable(), &result);
+    return result;
+}

@@ -35,6 +35,8 @@
 #include "include/utils.hpp"
 // VNC NAPI bindings (separate module)
 #include "include/napi_vnc.hpp"
+// UML launcher NAPI bindings (engine=uml)
+#include "include/napi_uml.hpp"
 
 struct data_buffer {
     char *buf;
@@ -1213,6 +1215,10 @@ EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"startVM", nullptr, startVM, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"startUmlVm", nullptr, UmlStartVmWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"stopUmlVm", nullptr, UmlStopVmWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"umlResize", nullptr, UmlResizeWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"isUmlAvailable", nullptr, UmlAvailableWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onData", nullptr, onData, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onShutdown", nullptr, onShutdown, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sendInput", nullptr, sendInput, nullptr, nullptr, nullptr, napi_default, nullptr},

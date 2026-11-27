@@ -1,0 +1,17 @@
+// HiSH UML launcher N-API surface. Implementations live in napi_uml.cpp.
+#pragma once
+
+#include "napi/native_api.h"
+
+#include <string>
+
+bool IsUmlAvailable();
+bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::string &shared_folder,
+    bool shared_readonly, bool usershare, const std::string &files_dir, const std::string &cache_dir);
+bool StopUmlVm();
+int UmlResize(int rows, int cols);
+
+napi_value UmlStartVmWrap(napi_env env, napi_callback_info info);
+napi_value UmlStopVmWrap(napi_env env, napi_callback_info info);
+napi_value UmlResizeWrap(napi_env env, napi_callback_info info);
+napi_value UmlAvailableWrap(napi_env env, napi_callback_info info);

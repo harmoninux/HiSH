@@ -98,11 +98,15 @@ include_directories(
     ${NATIVERENDER_ROOT_PATH}/libvncserver/src/common
     ${LIBVNCCLIENT_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}/include
+    # HiSH's own declaration of the uml-ohos launch interface and the contract
+    # identities of the staged worker (deps/uml/stage-artifacts.sh)
+    ${NATIVERENDER_ROOT_PATH}/../../../../../deps/uml/abi
 )
 
 # HiSH sources
 add_library(hish_main SHARED
     napi_init.cpp
+    napi_uml.cpp
     napi_vnc.cpp
     vnc_client.cpp
     vnc_renderer.cpp
