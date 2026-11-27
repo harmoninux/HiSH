@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+# HiSH shell kernel: arm64 slice, userspace system support, slirp network and
+# HostFS directory slots. Consumed by uml-ohos kernel/mainline-6.18/build-disk-kernel.sh;
+# feature:hostfs adds the shared ohos-hostfs.config by itself.
+slice	arm64
+feature	system
+feature	network
+feature	hostfs
+fragment	@kernel/ohos-ubuntu-system.config
+fragment	@kernel/ohos-ubuntu-network.config
+fragment	shell.config
