@@ -45,7 +45,11 @@ bash "$repo/feature/hish_main/src/main/cpp/tests/check.sh" "$uml_ws"
 bash "$uml_dir/tests/check-alpine-init.sh"
 
 echo "== check-artifacts: staged files =="
-for image in "$libs_dir/libuml_kernel_image.so" "$libs_dir/libuml_shell_worker.so"; do
+phone_worker="$repo/product/phone/libs/arm64-v8a/libuml_shell_worker.so"
+tablet_worker="$repo/product/tablet/libs/arm64-v8a/libuml_shell_worker.so"
+[[ ! -e $libs_dir/libuml_shell_worker.so ]] ||
+    { printf 'a worker in the shared HAR would be packed into both products\n' >&2; exit 1; }
+for image in "$libs_dir/libuml_kernel_image.so" "$phone_worker" "$tablet_worker"; do
     headers=$("$readelf_bin" -Whld "$image")
     grep -q 'Machine:.*AArch64' <<<"$headers" ||
         { printf 'not an AArch64 ELF: %s\n' "$image" >&2; exit 1; }
@@ -54,17 +58,51 @@ for image in "$libs_dir/libuml_kernel_image.so" "$libs_dir/libuml_shell_worker.s
         exit 1
     fi
 done
-"$readelf_bin" -W --dyn-syms "$libs_dir/libuml_shell_worker.so" | grep -Eq ' UmlWorkerRun$' ||
-    { printf 'UmlWorkerRun is not exported by the staged worker\n' >&2; exit 1; }
-# The contract header is what the launcher compiles in: it must describe the
-# staged worker, or every launch is refused at load time.
-staged_strings=$("$readelf_bin" -Wp .rodata "$libs_dir/libuml_shell_worker.so")
-staged_launch=$(sed -n -E 's/^ *\[[[:space:]]*[0-9a-fA-F]+\] +UML_LAUNCH_SHA256=([a-f0-9]{64})$/\1/p' <<<"$staged_strings")
-staged_imports=$(sed -n -E 's/^ *\[[[:space:]]*[0-9a-fA-F]+\] +UML_KERNEL_IMPORTS_SHA256=([a-f0-9]{64})$/\1/p' <<<"$staged_strings")
-grep -Fq "#define HISH_UML_LAUNCH_SHA256 \"$staged_launch\"" "$contract_header" ||
-    { printf 'contract header does not match the staged worker (launch)\n' >&2; exit 1; }
-grep -Fq "#define HISH_UML_IMPORTS_SHA256 \"$staged_imports\"" "$contract_header" ||
-    { printf 'contract header does not match the staged worker (imports)\n' >&2; exit 1; }
+# Phone runs the gadget worker, tablet and 2in1 the AArch64 JIT worker.
+grep -aq 'UML_A64_ENGINE=jit' "$phone_worker" &&
+    { printf 'the phone worker carries the AArch64 JIT engine\n' >&2; exit 1; }
+grep -aq 'UML_A64_ENGINE=jit' "$tablet_worker" ||
+    { printf 'the tablet worker carries no AArch64 JIT engine\n' >&2; exit 1; }
+# The tablet entry module must request writable code memory for the JIT; the
+# phone module never does. This is the manifest side of the package split.
+python3 - "$repo/product/tablet/src/main/module.json5" "$repo/product/phone/src/main/module.json5" <<'PY'
+import json5
+import sys
+
+permission = "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY"
+
+
+def declared(path):
+    module = json5.load(open(path))["module"]
+    return any(entry.get("name") == permission for entry in module.get("requestPermissions", []))
+
+
+if not declared(sys.argv[1]):
+    raise SystemExit("the tablet module does not request " + permission)
+if declared(sys.argv[2]):
+    raise SystemExit("the phone module must not request " + permission)
+PY
+# The contract header is what the launcher compiles in: it must describe both
+# staged workers, or every launch is refused at load time.
+staged_launch=
+staged_imports=
+for worker in "$phone_worker" "$tablet_worker"; do
+    "$readelf_bin" -W --dyn-syms "$worker" | grep -Eq ' UmlWorkerRun$' ||
+        { printf 'UmlWorkerRun is not exported by %s\n' "$worker" >&2; exit 1; }
+    staged_strings=$("$readelf_bin" -Wp .rodata "$worker")
+    launch=$(sed -n -E 's/^ *\[[[:space:]]*[0-9a-fA-F]+\] +UML_LAUNCH_SHA256=([a-f0-9]{64})$/\1/p' <<<"$staged_strings")
+    imports=$(sed -n -E 's/^ *\[[[:space:]]*[0-9a-fA-F]+\] +UML_KERNEL_IMPORTS_SHA256=([a-f0-9]{64})$/\1/p' <<<"$staged_strings")
+    grep -Fq "#define HISH_UML_LAUNCH_SHA256 \"$launch\"" "$contract_header" ||
+        { printf 'contract header does not match %s (launch)\n' "$worker" >&2; exit 1; }
+    grep -Fq "#define HISH_UML_IMPORTS_SHA256 \"$imports\"" "$contract_header" ||
+        { printf 'contract header does not match %s (imports)\n' "$worker" >&2; exit 1; }
+    if [[ -n $staged_launch && ($launch != "$staged_launch" || $imports != "$staged_imports") ]]; then
+        printf 'the staged workers carry different contracts\n' >&2
+        exit 1
+    fi
+    staged_launch=$launch
+    staged_imports=$imports
+done
 gzip -t "$raw_dir/hish-alpine-initramfs.cpio.gz" "$raw_dir/hish-alpine.img.gz"
 
 if (( hap )); then
@@ -81,29 +119,48 @@ if (( hap )); then
     tail -1 "$build_log"
 
     echo "== check-artifacts: packaged files =="
-    hap_file="$repo/product/phone/build/default/outputs/default/phone-default-unsigned.hap"
-    [[ -f $hap_file ]] || { printf 'missing HAP: %s\n' "$hap_file" >&2; exit 1; }
+    # Each product HAP must carry its own worker and the shared kernel from the
+    # HAR in one libs/arm64-v8a, where the worker finds the kernel next to it.
     work=$(mktemp -d "${TMPDIR:-/tmp}/hish-check-hap.XXXXXX.d")
     trap 'rm -rf -- "$work"' EXIT
-    unzip -q "$hap_file" 'libs/arm64-v8a/*' 'resources/rawfile/vm/uml/*' -d "$work"
     # Measured 2026-11-27 with the DevEco SDK at TOOL_HOME: hvigor strips every
     # native library under libs/ when packaging, and the packaged bytes equal
     # `llvm-strip --strip-all` of the staged file. Rawfiles are not touched.
     # After an SDK upgrade a failure here means the strip behaviour changed;
     # re-measure before changing the assertion.
     strip_bin=${STRIP:-$(dirname -- "$readelf_bin")/llvm-strip}
-    for name in libuml_kernel_image.so libuml_shell_worker.so; do
-        image="$work/libs/arm64-v8a/$name"
-        [[ -f $image ]] || { printf 'missing in HAP: %s\n' "$image" >&2; exit 1; }
-        "$strip_bin" --strip-all -o "$work/expected-$name" "$libs_dir/$name"
-        cmp -s "$image" "$work/expected-$name" ||
-            { printf 'packaged file differs from the stripped staged one: %s\n' "$image" >&2; exit 1; }
-    done
-    for raw in hish-alpine-initramfs.cpio.gz hish-alpine.img.gz; do
-        [[ -f $work/resources/rawfile/vm/uml/$raw ]] ||
-            { printf 'missing in HAP: resources/rawfile/vm/uml/%s\n' "$raw" >&2; exit 1; }
-        cmp -s "$work/resources/rawfile/vm/uml/$raw" "$raw_dir/$raw" ||
-            { printf 'packaged file differs from the staged one: %s\n' "$raw" >&2; exit 1; }
+    for product in phone tablet; do
+        hap_file="$repo/product/$product/build/default/outputs/default/$product-default-unsigned.hap"
+        [[ -f $hap_file ]] || { printf 'missing HAP: %s\n' "$hap_file" >&2; exit 1; }
+        mkdir -p "$work/$product"
+        unzip -q "$hap_file" 'libs/arm64-v8a/*' 'resources/rawfile/vm/uml/*' -d "$work/$product"
+        if [[ $product == phone ]]; then
+            staged_worker=$phone_worker
+        else
+            staged_worker=$tablet_worker
+        fi
+        for name in libuml_kernel_image.so libuml_shell_worker.so; do
+            image="$work/$product/libs/arm64-v8a/$name"
+            [[ -f $image ]] || { printf 'missing in %s HAP: %s\n' "$product" "$image" >&2; exit 1; }
+            source_image="$libs_dir/$name"
+            [[ $name == libuml_shell_worker.so ]] && source_image=$staged_worker
+            "$strip_bin" --strip-all -o "$work/expected-$product-$name" "$source_image"
+            cmp -s "$image" "$work/expected-$product-$name" ||
+                { printf 'packaged %s differs from the staged file: %s\n' "$name" "$image" >&2; exit 1; }
+        done
+        if [[ $product == phone ]]; then
+            grep -aq 'UML_A64_ENGINE=jit' "$work/$product/libs/arm64-v8a/libuml_shell_worker.so" &&
+                { printf 'the phone HAP carries the AArch64 JIT worker\n' >&2; exit 1; }
+        else
+            grep -aq 'UML_A64_ENGINE=jit' "$work/$product/libs/arm64-v8a/libuml_shell_worker.so" ||
+                { printf 'the tablet HAP carries no AArch64 JIT worker\n' >&2; exit 1; }
+        fi
+        for raw in hish-alpine-initramfs.cpio.gz hish-alpine.img.gz; do
+            [[ -f $work/$product/resources/rawfile/vm/uml/$raw ]] ||
+                { printf 'missing in %s HAP: resources/rawfile/vm/uml/%s\n' "$product" "$raw" >&2; exit 1; }
+            cmp -s "$work/$product/resources/rawfile/vm/uml/$raw" "$raw_dir/$raw" ||
+                { printf 'packaged file differs from the staged one: %s\n' "$raw" >&2; exit 1; }
+        done
     done
 fi
 

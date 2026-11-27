@@ -28,7 +28,8 @@
 #   <UML_OHOS_WS>/.build/hish/kernarium/, network/    runtime snapshot and libslirp+glib prefix
 #                                                     (prerequisites: built once, reused)
 #   <UML_OHOS_WS>/.build/hish/kernel/                 vmlinux, vmlinux.contract      (outputs)
-#   <UML_OHOS_WS>/.build/hish/worker/                 libuml_shell_worker.so         (outputs)
+#   <UML_OHOS_WS>/.build/hish/worker/                 gadget worker                  (output)
+#   <UML_OHOS_WS>/.build/hish/worker-jit/             AArch64 JIT worker             (output)
 #   <UML_OHOS_WS>/.build/hish/disk/, assets/          seed disk, boot ramdisk         (outputs)
 #
 # The Linux source replay of uml-ohos fetches the kernel history itself. On a
@@ -85,7 +86,7 @@ cd -- "$uml_ws"
 
 if (( clean )); then
     echo "== build: removing outputs under $work =="
-    rm -rf -- "$work/kernel" "$work/worker" "$work/disk" "$work/assets"
+    rm -rf -- "$work/kernel" "$work/worker" "$work/worker-jit" "$work/disk" "$work/assets"
 fi
 
 echo "== build: inputs =="
@@ -126,8 +127,14 @@ if [[ $(git -C "$linux" rev-parse 'HEAD^{tree}') != "$series_tree" ]]; then
 fi
 
 echo "== build: runtime snapshot =="
-if [[ ! -d $work/kernarium ]]; then
+# The snapshot is the pinned Kernarium tree with uml-ohos's port patches
+# applied. Re-prepare it whenever that patch set changes, so a cached copy can
+# never hide a new port (the AArch64 JIT arrived as one more patch).
+ports_stamp=$(cd runtime/kernarium && cat prepare-source.sh *.patch | sha256sum | cut -d' ' -f1)
+if [[ ! -d $work/kernarium || $(cat "$work/kernarium/.hish-ports.sha256" 2> /dev/null) != "$ports_stamp" ]]; then
+    rm -rf -- "$work/kernarium"
     bash runtime/kernarium/prepare-source.sh "$kernarium" "$work/kernarium"
+    printf '%s\n' "$ports_stamp" > "$work/kernarium/.hish-ports.sha256"
 fi
 
 echo "== build: network dependencies (libslirp, glib) =="
@@ -142,16 +149,33 @@ export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 echo "== build: kernel ($(basename -- "$uml_dir/kernel/shell.tsv")) =="
 bash kernel/mainline-6.18/build-disk-kernel.sh "$linux" "$OHOS_NDK" "$work/kernel" "$uml_dir/kernel/shell.tsv"
 
-echo "== build: worker =="
-cmake -S runtime/worker -B "$work/worker" \
-    -DCMAKE_TOOLCHAIN_FILE="$OHOS_NDK/build/cmake/ohos.toolchain.cmake" -DOHOS_ARCH=arm64-v8a \
-    -DUML_KERNARIUM_SOURCE="$work/kernarium" \
-    -DUML_OHOS_SLIRP_PREFIX="$work/network/prefix" \
-    -DUML_OHOS_KERNEL_CONTRACT="$work/kernel/vmlinux.contract" \
-    -DUML_OHOS_ARM64_TBI=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build "$work/worker" --target uml_shell_worker
-READELF="$OHOS_NDK/llvm/bin/llvm-readelf" bash kernel/mainline-6.18/check-shell-pair.sh \
-    "$work/kernel/vmlinux" "$work/worker/libuml_shell_worker.so" --guest=arm64
+echo "== build: workers =="
+# One worker per execution engine, both from the same kernel contract:
+# phone ships the gadget worker, tablet and 2in1 the AArch64 JIT worker. The
+# JIT worker also carries the gadget backend and falls back to it when its
+# executable-memory probe fails (upstream policy UML_OHOS_A64_ENGINE=auto).
+build_worker() {
+    local directory=$1 label=$2
+    shift 2
+    cmake -S runtime/worker -B "$directory" \
+        -DCMAKE_TOOLCHAIN_FILE="$OHOS_NDK/build/cmake/ohos.toolchain.cmake" -DOHOS_ARCH=arm64-v8a \
+        -DUML_KERNARIUM_SOURCE="$work/kernarium" \
+        -DUML_OHOS_SLIRP_PREFIX="$work/network/prefix" \
+        -DUML_OHOS_KERNEL_CONTRACT="$work/kernel/vmlinux.contract" \
+        -DUML_OHOS_ARM64_TBI=ON -DCMAKE_BUILD_TYPE=Release "$@"
+    cmake --build "$directory" --target uml_shell_worker
+    READELF="$OHOS_NDK/llvm/bin/llvm-readelf" bash kernel/mainline-6.18/check-shell-pair.sh \
+        "$work/kernel/vmlinux" "$directory/libuml_shell_worker.so" --guest=arm64
+    if [[ $label == jit ]]; then
+        grep -aq 'UML_A64_ENGINE=jit' "$directory/libuml_shell_worker.so" ||
+            { printf 'the JIT worker carries no AArch64 JIT engine marker\n' >&2; exit 1; }
+    else
+        ! grep -aq 'UML_A64_ENGINE=jit' "$directory/libuml_shell_worker.so" ||
+            { printf 'the gadget worker unexpectedly carries the AArch64 JIT engine\n' >&2; exit 1; }
+    fi
+}
+build_worker "$work/worker" gadget
+build_worker "$work/worker-jit" jit -DUML_OHOS_A64_JIT=ON
 
 echo "== build: seed disk =="
 rm -rf -- "$work/disk"

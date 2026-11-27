@@ -16,14 +16,17 @@
 # Inputs, under UML_OHOS_WS/.build/hish/:
 #   kernel/vmlinux                            kernel ELF (the shell manifest build)
 #   kernel/vmlinux.contract                   kernel identity from the same build
-#   worker/libuml_shell_worker.so             uml-ohos shell worker, GPL, loaded at runtime
+#   worker/libuml_shell_worker.so             gadget worker, GPL, loaded at runtime
+#   worker-jit/libuml_shell_worker.so         AArch64 JIT worker, GPL, loaded at runtime
 #   assets/hish-alpine-initramfs.cpio.gz      boot ramdisk
 #   disk/hish-alpine.img.gz                   Alpine seed disk
 #
 # Staged locations:
-#   feature/hish_main/libs/arm64-v8a/libuml_kernel_image.so   must sit next to the
-#   feature/hish_main/libs/arm64-v8a/libuml_shell_worker.so   worker: it finds the
-#     kernel through its own path
+#   feature/hish_main/libs/arm64-v8a/libuml_kernel_image.so   shared HAR, used by both products
+#   product/phone/libs/arm64-v8a/libuml_shell_worker.so       gadget worker
+#   product/tablet/libs/arm64-v8a/libuml_shell_worker.so      AArch64 JIT worker (tablet and 2in1)
+#     The HAP packs the HAR and the product module into one libs/arm64-v8a,
+#     where the worker finds the kernel through its own path.
 #   feature/hish_main/src/main/resources/rawfile/vm/uml/hish-alpine-initramfs.cpio.gz
 #   feature/hish_main/src/main/resources/rawfile/vm/uml/hish-alpine.img.gz
 #   deps/uml/abi/uml_worker_contract.h  generated: the worker's two contract
@@ -37,11 +40,17 @@ build="$uml_ws/.build/hish"
 kernel_src="$build/kernel/vmlinux"
 contract_src="$build/kernel/vmlinux.contract"
 worker_src="$build/worker/libuml_shell_worker.so"
+worker_jit_src="$build/worker-jit/libuml_shell_worker.so"
 initramfs_src="$build/assets/hish-alpine-initramfs.cpio.gz"
 seed_src="$build/disk/hish-alpine.img.gz"
 manifest="$uml_dir/artifacts.sha256"
 
 libs_dir="$repo/feature/hish_main/libs/arm64-v8a"
+# One worker per product, by execution engine. Native libraries of a HAP
+# module and of the shared HAR all land in the application's lib directory
+# under the same name, so the worker must live in exactly one of them.
+phone_libs="$repo/product/phone/libs/arm64-v8a"
+tablet_libs="$repo/product/tablet/libs/arm64-v8a"
 raw_dir="$repo/feature/hish_main/src/main/resources/rawfile/vm/uml"
 contract_header="$uml_dir/abi/uml_worker_contract.h"
 
@@ -54,7 +63,7 @@ fi
 [[ -x $readelf_bin ]] || { printf 'readelf not found: %s\n' "$readelf_bin" >&2; exit 1; }
 
 echo "== stage-artifacts: checking inputs =="
-for input in "$kernel_src" "$contract_src" "$worker_src" "$initramfs_src" "$seed_src"; do
+for input in "$kernel_src" "$contract_src" "$worker_src" "$worker_jit_src" "$initramfs_src" "$seed_src"; do
     if [[ ! -f $input ]]; then
         printf 'missing build output: %s (run deps/uml/build.sh)\n' "$input" >&2
         exit 1
@@ -64,7 +73,7 @@ grep -Eq '^hostfs=1$' "$contract_src" ||
     { printf 'the kernel was built without HostFS: %s\n' "$contract_src" >&2; exit 1; }
 
 echo "== stage-artifacts: ELF and gzip assertions =="
-for image in "$kernel_src" "$worker_src"; do
+for image in "$kernel_src" "$worker_src" "$worker_jit_src"; do
     headers=$("$readelf_bin" -Whld "$image")
     grep -q 'Machine:.*AArch64' <<<"$headers" ||
         { printf 'not an AArch64 ELF: %s\n' "$image" >&2; exit 1; }
@@ -74,8 +83,15 @@ for image in "$kernel_src" "$worker_src"; do
     fi
 done
 gzip -t "$initramfs_src" "$seed_src"
-"$readelf_bin" -W --dyn-syms "$worker_src" | grep -Eq ' UmlWorkerRun$' ||
-    { printf 'UmlWorkerRun is not exported by %s\n' "$worker_src" >&2; exit 1; }
+for worker in "$worker_src" "$worker_jit_src"; do
+    "$readelf_bin" -W --dyn-syms "$worker" | grep -Eq ' UmlWorkerRun$' ||
+        { printf 'UmlWorkerRun is not exported by %s\n' "$worker" >&2; exit 1; }
+done
+# Exactly one worker carries the AArch64 JIT engine, and it is the tablet one.
+grep -aq 'UML_A64_ENGINE=jit' "$worker_src" &&
+    { printf 'the gadget worker carries the AArch64 JIT engine: %s\n' "$worker_src" >&2; exit 1; }
+grep -aq 'UML_A64_ENGINE=jit' "$worker_jit_src" ||
+    { printf 'the tablet worker carries no AArch64 JIT engine: %s\n' "$worker_jit_src" >&2; exit 1; }
 
 echo "== stage-artifacts: worker contract =="
 # The worker embeds three identities. The launch digest covers the uml-ohos
@@ -83,34 +99,50 @@ echo "== stage-artifacts: worker contract =="
 # configured with, and the renderer marks the display backend it carries.
 # All three must match what HiSH consumes: the ABI mirror in deps/uml/abi is
 # layout-checked against these same launch headers.
-worker_strings=$("$readelf_bin" -Wp .rodata "$worker_src")
-identity() {
-    sed -n -E "s/^ *\[[[:space:]]*[0-9a-fA-F]+\] +$1=([a-z0-9]+)\$/\1/p" <<<"$worker_strings"
-}
-launch_in_worker=$(identity UML_LAUNCH_SHA256)
-imports_in_worker=$(identity UML_KERNEL_IMPORTS_SHA256)
-renderer_in_worker=$(identity UML_WORKER_RENDERER)
-if [[ -z $launch_in_worker || -z $imports_in_worker || -z $renderer_in_worker ]]; then
-    printf 'the worker does not export its launch, imports and renderer identities: %s\n' "$worker_src" >&2
-    exit 1
-fi
 contract_build=$(mktemp -d "${TMPDIR:-/tmp}/hish-launch-contract.XXXXXX")
 trap 'rm -rf -- "$contract_build"' EXIT
 launch_from_headers=$(cmake -S "$uml_dir/launch-contract" -B "$contract_build" \
     -DLAUNCH_SESSION="$uml_ws/runtime/session" 2>&1 | sed -n 's/^-- UML_LAUNCH_SHA256=//p')
-if [[ $launch_in_worker != "$launch_from_headers" ]]; then
-    printf 'worker launch contract %s does not match the uml-ohos headers (%s)\n' \
-        "$launch_in_worker" "$launch_from_headers" >&2
-    exit 1
-fi
-if [[ $imports_in_worker != "$(sed -n 's/^imports_sha256=//p' "$contract_src")" ]]; then
-    printf 'worker imports %s do not match %s\n' "$imports_in_worker" "$contract_src" >&2
-    exit 1
-fi
-if [[ $renderer_in_worker != none ]]; then
-    printf 'HiSH consumes a worker without a display backend, found renderer %s\n' "$renderer_in_worker" >&2
-    exit 1
-fi
+expected_imports=$(sed -n 's/^imports_sha256=//p' "$contract_src")
+launch_in_worker=
+imports_in_worker=
+for worker in "$worker_src" "$worker_jit_src"; do
+    worker_strings=$("$readelf_bin" -Wp .rodata "$worker")
+    identity() {
+        sed -n -E "s/^ *\[[[:space:]]*[0-9a-fA-F]+\] +$1=([a-z0-9]+)\$/\1/p" <<<"$worker_strings"
+    }
+    launch=$(identity UML_LAUNCH_SHA256)
+    imports=$(identity UML_KERNEL_IMPORTS_SHA256)
+    renderer=$(identity UML_WORKER_RENDERER)
+    if [[ -z $launch || -z $imports || -z $renderer ]]; then
+        printf 'the worker does not export its launch, imports and renderer identities: %s\n' "$worker" >&2
+        exit 1
+    fi
+    if [[ $launch != "$launch_from_headers" ]]; then
+        printf 'worker launch contract %s does not match the uml-ohos headers (%s): %s\n' \
+            "$launch" "$launch_from_headers" "$worker" >&2
+        exit 1
+    fi
+    if [[ $imports != "$expected_imports" ]]; then
+        printf 'worker imports %s do not match %s: %s\n' "$imports" "$contract_src" "$worker" >&2
+        exit 1
+    fi
+    if [[ $renderer != none ]]; then
+        printf 'HiSH consumes a worker without a display backend, found renderer %s: %s\n' \
+            "$renderer" "$worker" >&2
+        exit 1
+    fi
+    # Both workers serve the same session interface; the contract header
+    # describes that interface, so the two must agree.
+    if [[ -n $launch_in_worker ]]; then
+        if [[ $launch != "$launch_in_worker" || $imports != "$imports_in_worker" ]]; then
+            printf 'the gadget and JIT workers carry different contracts\n' >&2
+            exit 1
+        fi
+    fi
+    launch_in_worker=$launch
+    imports_in_worker=$imports
+done
 
 if [[ ${1:-} == --update-manifest ]]; then
     echo "== stage-artifacts: updating manifest =="
@@ -120,7 +152,7 @@ if [[ ${1:-} == --update-manifest ]]; then
     fi
     {
         printf '# uml-ohos commit: %s\n' "$uml_commit"
-        sha256sum "$kernel_src" "$worker_src" "$initramfs_src" "$seed_src" |
+        sha256sum "$kernel_src" "$worker_src" "$worker_jit_src" "$initramfs_src" "$seed_src" |
             sed "s|$build/|uml-ohos:.build/hish/|"
     } > "$manifest"
     echo "manifest written: $uml_dir/artifacts.sha256"
@@ -135,19 +167,29 @@ install_if_changed() {
         install -D -m 644 "$1" "$2"
     fi
 }
+# The kernel stays with the shared HAR: at run time the HAR and the product
+# module all unpack into the application's single native library directory,
+# where the worker finds the kernel next to itself.
 install_if_changed "$kernel_src" "$libs_dir/libuml_kernel_image.so"
-install_if_changed "$worker_src" "$libs_dir/libuml_shell_worker.so"
+# The worker belongs to one product only; a leftover copy in the shared HAR
+# would be packed into both HAPs and collide with the product one.
+rm -f "$libs_dir/libuml_shell_worker.so"
+install_if_changed "$worker_src" "$phone_libs/libuml_shell_worker.so"
+install_if_changed "$worker_jit_src" "$tablet_libs/libuml_shell_worker.so"
 install_if_changed "$initramfs_src" "$raw_dir/hish-alpine-initramfs.cpio.gz"
 install_if_changed "$seed_src" "$raw_dir/hish-alpine.img.gz"
 
-contract_text=$(printf '/* SPDX-License-Identifier: MIT\n * Generated by deps/uml/stage-artifacts.sh from libuml_shell_worker.so; do not edit.\n *\n * Contract identities of the staged uml-ohos shell worker. napi_uml.cpp compares\n * them with the strings the worker exports and refuses a worker built against\n * other launch headers or kernel imports.\n */\n#define HISH_UML_LAUNCH_SHA256 "%s"\n#define HISH_UML_IMPORTS_SHA256 "%s"\n' \
+contract_text=$(printf '/* SPDX-License-Identifier: MIT\n * Generated by deps/uml/stage-artifacts.sh from the staged uml-ohos workers; do not edit.\n *\n * Contract identities of the staged uml-ohos shell workers (gadget on phone,\n * AArch64 JIT on tablet and 2in1). napi_uml.cpp compares them with the strings\n * the loaded worker exports and refuses a worker built against other launch\n * headers or kernel imports.\n */\n#define HISH_UML_LAUNCH_SHA256 "%s"\n#define HISH_UML_IMPORTS_SHA256 "%s"\n' \
     "$launch_in_worker" "$imports_in_worker")
 if [[ $(cat "$contract_header" 2>/dev/null || true) != "$contract_text" ]]; then
     printf '%s\n' "$contract_text" > "$contract_header"
     echo "contract header written: $uml_dir/abi/uml_worker_contract.h"
 fi
 
-# The worker resolves the kernel ELF next to itself (dladdr); enforce layout.
-[[ -f $libs_dir/libuml_kernel_image.so && -f $libs_dir/libuml_shell_worker.so ]] ||
-    { printf 'kernel and worker must be staged into the same directory\n' >&2; exit 1; }
+# The worker resolves the kernel ELF next to itself (dladdr). They are staged
+# into different modules, but the HAP packs both into libs/arm64-v8a, which is
+# the directory the worker runs from; check-artifacts verifies that merge.
+[[ -f $libs_dir/libuml_kernel_image.so && -f $phone_libs/libuml_shell_worker.so &&
+    -f $tablet_libs/libuml_shell_worker.so ]] ||
+    { printf 'kernel and both product workers must be staged\n' >&2; exit 1; }
 echo "stage-artifacts OK"

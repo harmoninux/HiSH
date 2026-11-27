@@ -22,9 +22,21 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 
 | 产物 | 位置 |
 |---|---|
-| 内核 `vmlinux` | `feature/hish_main/libs/arm64-v8a/libuml_kernel_image.so`，必须与 worker 同目录，worker 按自身路径找内核 |
-| `libuml_shell_worker.so` | `feature/hish_main/libs/arm64-v8a/` |
+| 内核 `vmlinux` | `feature/hish_main/libs/arm64-v8a/libuml_kernel_image.so`（共享 HAR，两个产品都用） |
+| gadget worker | `product/phone/libs/arm64-v8a/libuml_shell_worker.so` |
+| A64 JIT worker | `product/tablet/libs/arm64-v8a/libuml_shell_worker.so`（tablet 和 2in1） |
 | initramfs、种子盘 | `feature/hish_main/src/main/resources/rawfile/vm/uml/`，首启由 EntryAbility 抽取到应用数据目录 |
+
+HAP 把共享 HAR 和产品模块的原生库打进同一个 `libs/arm64-v8a/`，worker 在自己的运行目录里按路径找到内核。worker 只放在产品模块里：同一目录出现两份同名库会互相覆盖。
+
+### 执行引擎
+
+| 设备 | 包 | worker | 说明 |
+|---|---|---|---|
+| phone | `product/phone` | gadget | 无 JIT 代码，从已安装只读文件映射签名代码页 |
+| tablet、2in1 | `product/tablet` | A64 JIT | 由 `-DUML_OHOS_A64_JIT=ON` 构建，同时带 gadget 后端 |
+
+JIT worker 的引擎策略是 uml-ohos 的 `UML_OHOS_A64_ENGINE=auto`：可执行内存探测和 arena 映射成功时用 JIT，否则回落到 gadget 并在 hilog 标签 `UMLA64` 记录原因。tablet 模块声明了 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`，发布签名还需要在 Profile 的 ACL 中带同一权限；缺失时仍以 gadget 运行。两个 worker 来自同一个内核和 `vmlinux.contract`，启动合同与内核导入摘要必须一致。
 
 ## 前置
 
@@ -52,15 +64,15 @@ bash deps/uml/build.sh --no-hap         # 跳过 HAP 构建
 bash deps/uml/check-artifacts.sh        # 只验收
 ```
 
-`build.sh` 每个阶段打印名称，任一阶段失败即停止。前置项（Kernarium、运行时快照、网络依赖、下载输入）只生成一次并复用，`--clean` 只删除产物：`<UML_OHOS_WS>/.build/hish/` 下的 `kernel/`、`worker/`、`disk/`、`assets/`。
+`build.sh` 每个阶段打印名称，任一阶段失败即停止。前置项（Kernarium、运行时快照、网络依赖、下载输入）只生成一次并复用；运行时快照按 uml-ohos 的移植补丁集指纹失效。`--clean` 只删除产物：`<UML_OHOS_WS>/.build/hish/` 下的 `kernel/`、`worker/`、`worker-jit/`、`disk/`、`assets/`。
 
 验收通过的判据：
 
 1. `artifacts.sha256` 与 uml-ohos 构建输出一致。
-2. worker 导出 `UmlWorkerRun`，内嵌的启动合同摘要等于用 uml-ohos 头文件计算的值，内核导入摘要等于 `vmlinux.contract` 的值，渲染器标记为 `none`。
+2. 两个 worker 都导出 `UmlWorkerRun`，内嵌的启动合同摘要等于用 uml-ohos 头文件计算的值，内核导入摘要等于 `vmlinux.contract` 的值，两者摘要一致，渲染器标记为 `none`；gadget worker 不含 `UML_A64_ENGINE=jit` 标记，JIT worker 含该标记。
 3. `feature/hish_main/src/main/cpp/tests/check.sh`：控制台输入过滤、mconsole 客户端、关机阶梯、启动请求、启动接口布局。
 4. `tests/check-alpine-init.sh`：用 Alpine 自带的 arm64 busybox 在 qemu 下运行 init，覆盖 poweroff/halt/reboot 请求、`exit`、共享文件夹的读写与只读挂载。
-5. HAP 构建成功，包内的两个原生库等于装配文件经 `llvm-strip --strip-all` 的结果（hvigor 打包时会 strip），两个 rawfile 与装配文件逐字节一致。
+5. 两个产品的 HAP 均构建成功：包内内核和各自 worker 等于装配文件经 `llvm-strip --strip-all` 的结果（hvigor 打包时会 strip），两个 rawfile 与装配文件逐字节一致；phone 包内的 worker 不带 JIT 标记，tablet 包内的带 JIT 标记。
 
 `build.sh` 每次构建后重写 `artifacts.sha256`。同一 uml-ohos 提交下两次从零构建，worker、种子盘、initramfs 逐字节一致，内核 `vmlinux` 的哈希不同，所以重新构建后要重新装配清单，不能只跑校验。
 
@@ -80,8 +92,9 @@ bash deps/uml/check-artifacts.sh        # 只验收
 - 关机阶梯两级 guest 侧路径：`poweroff` 触发的 `/sbin/poweroff` usermodehelper 在嵌入式执行器上能否执行；`sysrq i` 是否生效。
 - HostFS 槽位在 OHOS 应用沙箱内的目录 fd 行为，以及只读挂载。
 - gadget 执行器、控制台、网络与终端 resize 的实际表现。
+- tablet 和 2in1 实际走 A64 JIT：启动日志 `UMLA64` 标签应出现 `UML_A64_ENGINE=jit`；发布签名下 Profile 的 ACL 是否放行可写代码内存；JIT 不可用时回落到 gadget 的日志原因。
 
 ## 已知限制
 
-- portMapping 仅 QEMU 引擎支持；UML 引擎单 vCPU、无 GUI。
+- portMapping 仅 QEMU 引擎支持；UML 引擎单 vCPU、无 GUI。内核未启用 SMP，JIT 因此是单执行器；uml-ohos 已支持 SMP JIT，HiSH 的内核清单仍需加 `feature smp` 才能使用。
 - x86_64 abi 不含 worker，`isUmlAvailable()` 在模拟器上返回 false。
