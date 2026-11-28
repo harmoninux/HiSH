@@ -1814,7 +1814,7 @@
     },
     {
       "name": "value_native_spec_ok",
-      "value": "符合 User mode v1 规范"
+      "value": "符合 User mode 镜像规范"
     },
     {
       "name": "value_native_spec_invalid",
