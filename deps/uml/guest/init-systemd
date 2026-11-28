@@ -1,9 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# Reference /usr/local/sbin/uml-init for a Native image whose distro runs
-# systemd. The boot ramdisk mounts the image's ext4 partition as /, then execs
-# this file as PID 1. It mounts the HiSH HostFS slots, reports readiness on
+# Reference /init for a Native image whose distro runs systemd. The kernel
+# mounts the image's ext4 partition as / and executes this file as PID 1. It
+# mounts the API filesystems and the HiSH HostFS slots, reports readiness on
 # hvc0, and hands the rest of the boot to the distro init.
 #
 # The Alpine seed uses alpine-init instead: it starts a login shell directly
@@ -14,6 +14,10 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
 export TERM=xterm-256color
 
+mkdir -p /dev /proc /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
 mkdir -p /dev/pts /mnt/shared /mnt/usershare
 mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2>/dev/null || true
 mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2>/dev/null || true

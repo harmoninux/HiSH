@@ -103,7 +103,7 @@ for worker in "$phone_worker" "$tablet_worker"; do
     staged_launch=$launch
     staged_imports=$imports
 done
-gzip -t "$raw_dir/hish-alpine-initramfs.cpio.gz" "$raw_dir/hish-alpine.img.gz"
+gzip -t "$raw_dir/hish-alpine.img.gz"
 
 if (( hap )); then
     echo "== check-artifacts: HAP build =="
@@ -123,11 +123,10 @@ if (( hap )); then
     # HAR in one libs/arm64-v8a, where the worker finds the kernel next to it.
     work=$(mktemp -d "${TMPDIR:-/tmp}/hish-check-hap.XXXXXX.d")
     trap 'rm -rf -- "$work"' EXIT
-    # Measured 2026-11-27 with the DevEco SDK at TOOL_HOME: hvigor strips every
-    # native library under libs/ when packaging, and the packaged bytes equal
-    # `llvm-strip --strip-all` of the staged file. Rawfiles are not touched.
-    # After an SDK upgrade a failure here means the strip behaviour changed;
-    # re-measure before changing the assertion.
+    # hvigor strips every native library under libs/ when packaging, and the
+    # packaged bytes equal `llvm-strip --strip-all` of the staged file.
+    # Rawfiles are not touched. After an SDK upgrade a failure here means the
+    # strip behaviour changed; re-measure before changing the assertion.
     strip_bin=${STRIP:-$(dirname -- "$readelf_bin")/llvm-strip}
     for product in phone tablet; do
         hap_file="$repo/product/$product/build/default/outputs/default/$product-default-unsigned.hap"
@@ -155,7 +154,7 @@ if (( hap )); then
             grep -aq 'UML_A64_ENGINE=jit' "$work/$product/libs/arm64-v8a/libuml_shell_worker.so" ||
                 { printf 'the tablet HAP carries no AArch64 JIT worker\n' >&2; exit 1; }
         fi
-        for raw in hish-alpine-initramfs.cpio.gz hish-alpine.img.gz; do
+        for raw in hish-alpine.img.gz; do
             [[ -f $work/$product/resources/rawfile/vm/uml/$raw ]] ||
                 { printf 'missing in %s HAP: resources/rawfile/vm/uml/%s\n' "$product" "$raw" >&2; exit 1; }
             cmp -s "$work/$product/resources/rawfile/vm/uml/$raw" "$raw_dir/$raw" ||

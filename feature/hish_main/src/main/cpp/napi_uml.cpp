@@ -321,7 +321,7 @@ bool IsUmlAvailable()
     return load_uml_worker();
 }
 
-bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
+bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, const std::string &init,
     const std::string &image_path, const std::string &disk_name, const std::string &shared_folder,
     bool shared_readonly, bool usershare, const std::vector<std::string> &host_forwards,
     const std::string &files_dir, const std::string &cache_dir)
@@ -329,6 +329,10 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
 #ifdef __aarch64__
     if (cpu < 1 || cpu > static_cast<int>(HISH_UML_MAX_CPUS)) {
         OH_LOG_ERROR(LOG_APP, "invalid UML cpu count: %{public}d", cpu);
+        return false;
+    }
+    if (init.empty() || init.front() != '/' || init.find_first_of(" \t\n\r\"") != std::string::npos) {
+        OH_LOG_ERROR(LOG_APP, "invalid UML init path");
         return false;
     }
     if (!image_path.empty() && !disk_name.empty()) {
@@ -376,13 +380,6 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
     }
     unlink((management_dir + "/mconsole").c_str());
 
-    const int initramfs_fd = open((files_dir + "/vm/uml/hish-alpine-initramfs.cpio.gz").c_str(),
-        O_RDONLY | O_CLOEXEC);
-    if (initramfs_fd < 0) {
-        OH_LOG_ERROR(LOG_APP, "open initramfs failed: errno=%{public}d", errno);
-        uml_running = false;
-        return false;
-    }
     int seed_fd = -1;
     if (image_path.empty()) {
         seed_fd = open((files_dir + "/vm/uml/hish-alpine.img.gz").c_str(), O_RDONLY | O_CLOEXEC);
@@ -402,7 +399,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, console_pair) != 0 ||
         socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, result_pair) != 0) {
         OH_LOG_ERROR(LOG_APP, "socketpair failed: errno=%{public}d", errno);
-        for (const int fd : {initramfs_fd, seed_fd, share_fds[0], share_fds[1]})
+        for (const int fd : {seed_fd, share_fds[0], share_fds[1]})
             if (fd >= 0)
                 close(fd);
         uml_running = false;
@@ -428,7 +425,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
         OH_LOG_ERROR(LOG_APP, "bind/listen serial socket failed: errno=%{public}d", bind_errno);
         if (listen_fd >= 0)
             close(listen_fd);
-        for (const int fd : {console_pair[0], console_pair[1], result_pair[0], result_pair[1], initramfs_fd,
+        for (const int fd : {console_pair[0], console_pair[1], result_pair[0], result_pair[1],
                  seed_fd, share_fds[0], share_fds[1]})
             if (fd >= 0)
                 close(fd);
@@ -447,8 +444,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
     // The worker borrows the request and its descriptors for the whole run.
     hish::UmlLaunchInputs inputs;
     inputs.console_fd = console_pair[0];
-    inputs.initramfs_fd = initramfs_fd;
-    inputs.initramfs_length = fd_size(initramfs_fd);
+    inputs.init = init;
     inputs.report_fd = result_pair[0];
     inputs.cache_dir = cache_dir;
     inputs.management_dir = management_dir;
@@ -484,7 +480,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
     if (built != 0) {
         OH_LOG_ERROR(LOG_APP, "launch request refused: errno=%{public}d", -built);
         close(listen_fd);
-        for (const int fd : {console_pair[0], console_pair[1], result_pair[0], result_pair[1], initramfs_fd,
+        for (const int fd : {console_pair[0], console_pair[1], result_pair[0], result_pair[1],
                  seed_fd, share_fds[0], share_fds[1]})
             if (fd >= 0)
                 close(fd);
@@ -497,12 +493,12 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
     }
 
     std::thread launch([request, entry = uml_worker.entry, console = console_pair[0], result = result_pair[0],
-                           initramfs_fd, seed_fd, share_c = share_fds[0], share_z = share_fds[1]]() {
+                           seed_fd, share_c = share_fds[0], share_z = share_fds[1]]() {
         pthread_setname_np(pthread_self(), "uml-launcher");
         entry(request->get());
         // Descriptors the kernel no longer needs; EOF on the report end tells
         // the watcher when no report was written.
-        for (const int fd : {console, result, initramfs_fd, share_c, share_z})
+        for (const int fd : {console, result, share_c, share_z})
             if (fd >= 0)
                 close(fd);
         if (seed_fd >= 0)
@@ -554,12 +550,15 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
     resize_replay.detach();
 
     OH_LOG_INFO(LOG_APP,
-        "startUmlVm: memory=%{public}dMiB shared=%{public}s ro=%{public}d usershare=%{public}d forwards=%{public}zu",
-        memory, shared_folder.c_str(), shared_readonly ? 1 : 0, usershare ? 1 : 0, host_forwards.size());
+        "startUmlVm: memory=%{public}dMiB init=%{public}s shared=%{public}s ro=%{public}d "
+        "usershare=%{public}d forwards=%{public}zu",
+        memory, init.c_str(), shared_folder.c_str(), shared_readonly ? 1 : 0, usershare ? 1 : 0,
+        host_forwards.size());
     return true;
 #else
     (void)serial_unix_socket;
     (void)memory;
+    (void)init;
     (void)shared_folder;
     (void)shared_readonly;
     (void)usershare;
@@ -662,6 +661,9 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
     const auto socket_path = get_string_opt(env, args[0], "serialUnixSocket");
     const auto memory = get_int_opt(env, args[0], "memory", 1024);
     const auto cpu = get_int_opt(env, args[0], "cpu", 1);
+    auto init = get_string_opt(env, args[0], "init");
+    if (init.empty())
+        init = "/init";
     const auto image_path = get_string_opt(env, args[0], "imagePath");
     const auto disk_name = get_string_opt(env, args[0], "diskName");
     const auto shared_folder = get_string_opt(env, args[0], "sharedFolderDir");
@@ -675,7 +677,7 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
         napi_get_boolean(env, false, &result);
         return result;
     }
-    const bool started = StartUmlVm(socket_path, memory, cpu, image_path, disk_name, shared_folder,
+    const bool started = StartUmlVm(socket_path, memory, cpu, init, image_path, disk_name, shared_folder,
         shared_readonly, usershare, host_forwards, files_dir, cache_dir);
     napi_value result = nullptr;
     napi_get_boolean(env, started, &result);

@@ -21,7 +21,7 @@ export struct EditEmulator {
       this.emulator = {
         id: this.emId,
         name: '',
-        init: engine === 'uml' ? '' : '/init',
+        init: '/init',
         cpu: 1,
         memory: 512,
         portMapping: [],

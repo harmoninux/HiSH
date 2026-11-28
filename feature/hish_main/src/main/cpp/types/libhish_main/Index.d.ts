@@ -9,6 +9,7 @@ export type NapiUmlOptions = {
   serialUnixSocket: string
   memory: number
   cpu: number
+  init: string
   imagePath: string
   diskName: string
   sharedFolderDir: string

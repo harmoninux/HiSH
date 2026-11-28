@@ -71,15 +71,16 @@
         <li>分区：GPT，唯一一个 Linux 文件系统分区，起始 LBA 2048。</li>
         <li>文件系统：ext4。</li>
         <li>架构：aarch64 用户空间。</li>
-        <li>启动入口：<code>/usr/local/sbin/uml-init</code>，权限 0755，作为 PID 1 运行。</li>
+        <li>启动入口：<code>/init</code>，权限 0755，作为 PID 1 运行。</li>
         <li>不支持：qcow2、多分区、LVM、btrfs、x86 根文件系统。</li>
     </ul>
-    <p>启动时 HiSH 将镜像作为 <code>ubd0d=</code> 挂到 <code>/dev/ubda</code>，启动 ramdisk 以读写方式挂载 <code>/dev/ubda1</code>，然后执行 <code>/usr/local/sbin/uml-init</code>。</p>
+    <p>启动时 HiSH 将镜像作为 <code>ubd0d=</code> 挂到 <code>/dev/ubda</code>，内核以读写方式把 <code>/dev/ubda1</code> 挂为根，直接执行 <code>/init</code>。不经过 initramfs。</p>
 
-    <h3>uml-init 契约</h3>
-    <p>该脚本负责 HiSH 与 guest 之间的公共初始化：</p>
+    <h3>guest init 契约</h3>
+    <p>该脚本是内核启动的第一个进程，负责 HiSH 与 guest 之间的公共初始化：</p>
     <ol>
         <li>设置 <code>PATH</code>、<code>HOME</code>、<code>TERM</code>。</li>
+        <li>挂载 <code>devtmpfs</code>、<code>proc</code>、<code>sysfs</code>；内核不会替 PID 1 挂载这三个文件系统。</li>
         <li>挂载 <code>/dev/pts</code> 和 <code>/tmp</code>。</li>
         <li>把 HostFS 槽位 0 挂到 <code>/mnt/shared</code>，槽位 1 挂到 <code>/mnt/usershare</code>。</li>
         <li>读取 <code>/proc/cmdline</code> 中的 <code>hish_shared_ro=1</code>，给槽位 0 加 <code>ro</code>。</li>
@@ -87,6 +88,7 @@
         <li>向 <code>/dev/hvc0</code> 输出 <code>[HiSH] Guest ready</code>。</li>
         <li>启动交互 shell，或 <code>exec /sbin/init</code> 交给发行版 init。</li>
     </ol>
+    <p>高级设置里的 init 默认是 <code>/init</code>，可以改成镜像内的其他绝对路径。</p>
 
     <h2>制作 Ubuntu Base 镜像</h2>
     <p>以下命令在 x86_64 Linux 主机上执行，生成 aarch64 镜像。以 Ubuntu Base 24.04 arm64 为例，实际文件名以 Ubuntu 发布页为准。</p>
@@ -143,14 +145,18 @@ systemctl enable systemd-resolved.service 2&gt;/dev/null || \
 
 mkdir -p /mnt/shared /mnt/usershare</code></pre>
 
-    <h3>4. 安装 uml-init</h3>
-    <p>把下面的脚本写到 <code>/usr/local/sbin/uml-init</code>，并设置可执行权限。Ubuntu 使用 systemd，因此脚本完成 HostFS 挂载后执行 <code>/sbin/init</code>。</p>
-    <pre><code>cat &gt; /usr/local/sbin/uml-init &lt;&lt;'EOF'
+    <h3>4. 安装 /init</h3>
+    <p>把下面的脚本写到 <code>/init</code>，并设置可执行权限。Ubuntu 使用 systemd，因此脚本完成文件系统和 HostFS 挂载后执行 <code>/sbin/init</code>。</p>
+    <pre><code>cat &gt; /init &lt;&lt;'EOF'
 #!/bin/sh
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
 export TERM=xterm-256color
 
+mkdir -p /dev /proc /sys
+mount -t devtmpfs devtmpfs /dev 2&gt;/dev/null || true
+mount -t proc proc /proc 2&gt;/dev/null || true
+mount -t sysfs sysfs /sys 2&gt;/dev/null || true
 mkdir -p /dev/pts /mnt/shared /mnt/usershare
 mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2&gt;/dev/null || true
 mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2&gt;/dev/null || true
@@ -166,7 +172,7 @@ mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || true
 echo '[HiSH] Guest ready' &gt;/dev/hvc0
 exec /sbin/init
 EOF
-chmod 0755 /usr/local/sbin/uml-init</code></pre>
+chmod 0755 /init</code></pre>
 
     <h3>5. 收尾</h3>
     <pre><code>exit
@@ -183,15 +189,15 @@ sudo losetup -d "$LOOP"</code></pre>
 
     <h2>验证与排查</h2>
     <ul>
-        <li>启动日志出现 <code>UML_BOOT_SWITCH_ROOT:/usr/local/sbin/uml-init</code> 表示分区和入口正确。</li>
-        <li>出现 <code>[HiSH] Guest ready</code> 表示 HostFS 和串口初始化完成。</li>
-        <li><code>UML_BOOT_ERROR:...</code> 表示启动 ramdisk 阶段失败，优先检查 GPT、ext4 和入口路径。</li>
+        <li>出现 <code>[HiSH] Guest ready</code> 表示 <code>/init</code>、HostFS 和串口初始化完成。</li>
+        <li>内核输出 <code>Kernel panic - not syncing: No working init found</code> 表示根分区挂载成功但 <code>/init</code> 不存在或不可执行。</li>
+        <li>内核没有找到根分区时，检查 GPT 分区是否从 LBA 2048 开始、文件系统是否为 ext4、分区是否为 <code>/dev/ubda1</code>。</li>
+        <li>出现 <code>[HiSH] Mount failed: /dev</code> 或 <code>/proc</code> 表示 init 中的文件系统挂载失败。</li>
         <li>没有登录提示时检查 <code>serial-getty@hvc0</code> 是否启用。</li>
         <li>没有网络时检查 <code>eth0</code> 是否存在，以及 <code>systemd-networkd</code> 是否运行。</li>
-        <li><code>/mnt/shared</code> 为空时检查 <code>uml-init</code> 中的 hostfs 挂载输出。</li>
+        <li><code>/mnt/shared</code> 为空时检查 <code>/init</code> 中的 hostfs 挂载输出。</li>
     </ul>
 
-    <p>CPU 数量、内存大小、端口映射和 VNC 属于创建模拟器时的运行配置，制作镜像时不需要关心。镜像只需要满足上面的格式和 <code>uml-init</code> 契约。</p>
 </div>
 </body>
 </html>

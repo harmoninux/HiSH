@@ -44,6 +44,9 @@ typedef struct hish_uml_session_args {
     uint32_t abi_version;
     int kernel_fd;
     int console_fd;
+    /* HiSH boots the root disk directly: fd = -1 with a zero offset and
+     * length, so the worker omits initrd= and runs the init= passed through
+     * guest_args. */
     int initramfs_fd;
     uint64_t initramfs_offset;
     uint64_t initramfs_length;

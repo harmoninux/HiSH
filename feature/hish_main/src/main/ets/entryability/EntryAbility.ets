@@ -312,8 +312,6 @@ export default class EntryAbility extends UIAbility {
     this.extractVmResourceFile(appContext, 'vm/kernel_aarch64', 'vm/kernel_aarch64', forceOverride);
     this.extractVmResourceFile(appContext, 'vm/efi-virtio.rom', 'vm/efi-virtio.rom', forceOverride);
     // UML 引擎资产（rawfile 缺失时跳过；gz 保持压缩态，由 worker 解开成稀疏盘）
-    this.extractVmResourceFile(appContext, 'vm/uml/hish-alpine-initramfs.cpio.gz',
-      'vm/uml/hish-alpine-initramfs.cpio.gz', forceOverride);
     this.extractVmResourceFile(appContext, 'vm/uml/hish-alpine.img.gz',
       'vm/uml/hish-alpine.img.gz', forceOverride);
 
@@ -363,7 +361,9 @@ export default class EntryAbility extends UIAbility {
         if (!fs.accessSync(parentDir, fs.AccessModeType.EXIST)) {
           fs.mkdirSync(parentDir);
         }
-        let file = fs.openSync(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+        // TRUNC drops the bytes of a larger previous copy; without it a
+        // smaller update would leave the old tail behind.
+        let file = fs.openSync(filePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
         fs.writeSync(file.fd, value.buffer);
         fs.closeSync(file);
         hilog.info(DOMAIN, 'testTag', 'Extract resource file: %{public}s', filePath);

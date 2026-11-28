@@ -37,8 +37,9 @@ import time
 
 BUSY = "sleep 300.4242"
 POLL_SECONDS = 8.0
-# A kernel command line without HiSH-specific parameters.
-CMDLINE = "console=hvc0 mem=512M"
+# The direct root boot command line the launcher builds, without the optional
+# read-only hint.
+CMDLINE = "console=hvc0 root=/dev/ubda1 rw rootfstype=ext4 init=/init"
 # The Alpine paths the script names; each is replaced by a host equivalent.
 CONSOLE = "/dev/hvc0"
 BUSYBOX = "/bin/busybox"
@@ -205,7 +206,7 @@ def prepare(directory, busybox, qemu, alpine_root, init_script, console, cmdline
     body = body.replace(LOGIN_SHELL, os.path.join(applets_dir, "sh") + " -li")
     body = body.replace(CONSOLE, console).replace(BUSYBOX, busybox_wrapper)
     body = body.replace(CMDLINE_FILE, cmdline_file)
-    script = os.path.join(directory, "uml-init")
+    script = os.path.join(directory, "init")
     with open(script, "w") as destination:
         destination.write(body)
     os.chmod(script, 0o755)
@@ -323,6 +324,32 @@ def shell_exit_ends_the_session(init_script, busybox, qemu, alpine_root):
         return assert_pid1_survives(guest, "exit")
 
 
+def mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root):
+    """A direct root boot leaves /dev, /proc and /sys to PID 1. They must be
+    mounted before the HostFS slots and before the script reads /proc/cmdline."""
+    required = [("devtmpfs", "/dev"), ("proc", "/proc"), ("sysfs", "/sys")]
+    with Guest(init_script, busybox, qemu, alpine_root) as guest:
+        if not guest.login_prompt():
+            return fail("guest did not reach the login prompt")
+        with open(guest.mount_log) as handle:
+            calls = [line.split() for line in handle.read().splitlines()]
+
+    def index_of(fstype, target):
+        for index, words in enumerate(calls):
+            if "-t" in words and words[words.index("-t") + 1] == fstype and target in words:
+                return index
+        return None
+
+    hostfs = next((index for index, words in enumerate(calls) if "/mnt/shared" in words), None)
+    for fstype, target in required:
+        index = index_of(fstype, target)
+        if index is None:
+            return fail(f"the guest never mounts {fstype} on {target}")
+        if hostfs is None or index > hostfs:
+            return fail(f"the guest mounts {fstype} after the shared folder")
+    return 0
+
+
 def shared_folder_mount_options(init_script, busybox, qemu, alpine_root, readonly):
     """Slot 0 is the shared folder and slot 1 the usershare. The shared folder
     is mounted read-only only when the kernel command line carries
@@ -369,6 +396,7 @@ def main():
         ("reboot request", lambda: shutdown_request(init_script, busybox, qemu, alpine_root, signal.SIGTERM,
                                                     "reboot request")),
         ("exit", lambda: shell_exit_ends_the_session(init_script, busybox, qemu, alpine_root)),
+        ("API filesystems", lambda: mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root)),
         ("writable shared folder", lambda: shared_folder_mount_options(init_script, busybox, qemu, alpine_root,
                                                                        False)),
         ("read-only shared folder", lambda: shared_folder_mount_options(init_script, busybox, qemu, alpine_root,

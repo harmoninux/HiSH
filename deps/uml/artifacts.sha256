@@ -1,6 +1,5 @@
-# uml-ohos commit: 1e43bf496775ec618cc43b61c82723254e69c972
-3fdd86a097be2555de83720545d62610726b44e50844a28bcb4e95ff1c1b9e8e  uml-ohos:.build/hish/kernel/vmlinux
-1bc2fcaa61d98bef177874f8b4bc06c8fe54dd8e66f62ca4927ec2cf4f1dbeb6  uml-ohos:.build/hish/worker/libuml_shell_worker.so
-445dbf6c6737ab93de431bc3102b8c2a918072a5cd731608259be067e5aa730c  uml-ohos:.build/hish/worker-jit/libuml_shell_worker.so
-18eaa61b63c95558c8901db5d701186b9481ab84e759178d2ad101dccb82156b  uml-ohos:.build/hish/assets/hish-alpine-initramfs.cpio.gz
-87c4fb0d8f8453d812681a409b1f9ebcebd32983e6b185049b7cb21e380f6525  uml-ohos:.build/hish/disk/hish-alpine.img.gz
+# uml-ohos commit: d39ce136332a3fd9080df16fd0156f8337155a23
+b82aa205a1aecc800db9358728ed251c1fdc9504a499442709771074832e1759  uml-ohos:.build/hish/kernel/vmlinux
+f3c5139efb16a3ad25bf6af5336d056e22cdd381bf691169cf6620458e6d93dc  uml-ohos:.build/hish/worker/libuml_shell_worker.so
+90053b690fa3332269db3fbba038a12f187c3764b2fcb5af5a57a0561a732de4  uml-ohos:.build/hish/worker-jit/libuml_shell_worker.so
+74697e2c5e12d71034fc018d8cb845bc789157c58e0f01e8432e6c2638807be5  uml-ohos:.build/hish/disk/hish-alpine.img.gz

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Host check for deps/uml/guest/alpine-init: PID 1 answers a shutdown request
-# while its login shell is busy, and mounts the HostFS slots as configured.
+# Host check for deps/uml/guest/alpine-init: PID 1 mounts the API filesystems,
+# answers a shutdown request while its login shell is busy, and mounts the
+# HostFS slots as configured.
 # See check_alpine_init.py for the method.
 #
 # Usage: bash deps/uml/tests/check-alpine-init.sh [ALPINE_MINIROOTFS_TARBALL]

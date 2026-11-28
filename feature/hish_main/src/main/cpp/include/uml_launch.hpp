@@ -32,8 +32,9 @@ inline uint64_t UmlMemoryBytes(int memory_mib)
 
 struct UmlLaunchInputs {
     int console_fd = -1;
-    int initramfs_fd = -1;
-    uint64_t initramfs_length = 0;
+    // Guest PID 1. The worker boots the root disk directly and passes this as
+    // init= on the kernel command line.
+    std::string init = "/init";
     int report_fd = -1;
     std::string cache_dir;
     std::string management_dir;
@@ -71,6 +72,8 @@ public:
         const auto absolute = [](const std::string &path) { return !path.empty() && path.front() == '/'; };
         if (!absolute(inputs.cache_dir) || !absolute(inputs.management_dir))
             return -EINVAL;
+        if (!absolute(inputs.init) || inputs.init.find_first_of(" \t\n\r\"") != std::string::npos)
+            return -EINVAL;
         cache_dir_ = inputs.cache_dir;
         management_dir_ = inputs.management_dir;
         disk_path_ = inputs.disk_path;
@@ -87,9 +90,11 @@ public:
         session.abi_version = HISH_UML_SHELL_ABI_VERSION;
         session.kernel_fd = -1;
         session.console_fd = inputs.console_fd;
-        session.initramfs_fd = inputs.initramfs_fd;
+        // The absent sentinel selects a direct root boot: uml-ohos omits
+        // initrd= and lets the kernel mount the root disk.
+        session.initramfs_fd = -1;
         session.initramfs_offset = 0;
-        session.initramfs_length = inputs.initramfs_length;
+        session.initramfs_length = 0;
         session.cache_dir = cache_dir_.c_str();
         session.hvc_console = 1;
         session.management_dir = management_dir_.c_str();
@@ -117,12 +122,20 @@ public:
         if (inputs.cpu_count < 1 || inputs.cpu_count > static_cast<int>(HISH_UML_MAX_CPUS))
             return -EINVAL;
         session.cpu_count = static_cast<uint32_t>(inputs.cpu_count);
-        if (inputs.shared_folder_readonly) {
+        // The worker attaches the disk as ubd0d= and boots it directly. The
+        // partition layout is part of the HiSH image contract: GPT, one Linux
+        // partition at LBA 2048, ext4.
+        guest_args_.push_back("root=/dev/ubda1");
+        guest_args_.push_back("rw");
+        guest_args_.push_back("rootfstype=ext4");
+        guest_args_.push_back("init=" + inputs.init);
+        if (inputs.shared_folder_readonly)
             guest_args_.push_back("hish_shared_ro=1");
-            guest_arg_ptrs_.push_back(guest_args_.back().c_str());
-            session.guest_args = guest_arg_ptrs_.data();
-            session.guest_arg_count = static_cast<uint32_t>(guest_arg_ptrs_.size());
-        }
+        guest_arg_ptrs_.reserve(guest_args_.size());
+        for (const auto &argument : guest_args_)
+            guest_arg_ptrs_.push_back(argument.c_str());
+        session.guest_args = guest_arg_ptrs_.data();
+        session.guest_arg_count = static_cast<uint32_t>(guest_arg_ptrs_.size());
         request.report_fd = inputs.report_fd;
         if (!disk_path_.empty()) {
             // A caller-supplied image is already a complete disk. The worker

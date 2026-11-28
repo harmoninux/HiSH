@@ -16,21 +16,20 @@
 #                  provide the generic shell worker entry UmlWorkerRun.
 #   KERNARIUM_URL  default https://github.com/imxieyi/Kernarium
 #   ALPINE_URL     default https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/<pinned tarball>
-#   BUSYBOX_URL    default https://deb.debian.org/debian/pool/main/b/busybox/<pinned package>
-#                  The three URL variables take full URLs; use them on build
+#                  The URL variables take full URLs; use them on build
 #                  machines that reach the upstream hosts only through a mirror.
 #   READELF        readelf override (default: the NDK's llvm-readelf)
 #
 # Locations (all derived; the script can run from any directory):
 #   <UML_OHOS_WS>/.build/upstream/kernarium           Kernarium at kernel/mainline-6.18/kernarium.rev
 #   <UML_OHOS_WS>/.build/kernel/mainline-6.18/linux   Linux 6.18 replay with the OHOS overlay
-#   <UML_OHOS_WS>/.build/hish/inputs/                 Alpine minirootfs, busybox-static (arm64)
+#   <UML_OHOS_WS>/.build/hish/inputs/                 Alpine minirootfs (arm64)
 #   <UML_OHOS_WS>/.build/hish/kernarium/, network/    runtime snapshot and libslirp+glib prefix
 #                                                     (prerequisites: built once, reused)
 #   <UML_OHOS_WS>/.build/hish/kernel/                 vmlinux, vmlinux.contract      (outputs)
 #   <UML_OHOS_WS>/.build/hish/worker/                 gadget worker                  (output)
 #   <UML_OHOS_WS>/.build/hish/worker-jit/             AArch64 JIT worker             (output)
-#   <UML_OHOS_WS>/.build/hish/disk/, assets/          seed disk, boot ramdisk         (outputs)
+#   <UML_OHOS_WS>/.build/hish/disk/                   seed disk                      (output)
 #
 # The Linux source replay of uml-ohos fetches the kernel history itself. On a
 # build machine where that is slow, pre-seed <UML_OHOS_WS>/.build/kernel/mainline-6.18/cache
@@ -60,10 +59,6 @@ done
 alpine=alpine-minirootfs-3.24.4-aarch64.tar.gz
 alpine_url=${ALPINE_URL:-https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/$alpine}
 alpine_sha=$(awk '{ print $1 }' "$uml_dir/guest/alpine-arm64.sha256")
-busybox=busybox-static_1.37.0-6+b9_arm64.deb
-busybox_url=${BUSYBOX_URL:-https://deb.debian.org/debian/pool/main/b/busybox/$busybox}
-# uml-ohos tools/rootfs/build-shell-initramfs.sh checks the same value.
-busybox_sha=c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c
 # OpenRC is installed into the seed disk but not started at boot, matching the
 # QEMU image; rc-start starts it on demand. Exact package versions are pinned
 # in guest/openrc-packages.sha256.
@@ -97,7 +92,7 @@ cd -- "$uml_ws"
 
 if (( clean )); then
     echo "== build: removing outputs under $work =="
-    rm -rf -- "$work/kernel" "$work/worker" "$work/worker-jit" "$work/disk" "$work/assets"
+    rm -rf -- "$work/kernel" "$work/worker" "$work/worker-jit" "$work/disk"
 fi
 
 echo "== build: inputs =="
@@ -105,10 +100,6 @@ if ! printf '%s  %s\n' "$alpine_sha" "$inputs/$alpine" | sha256sum --status -c -
     curl -fsSL --retry 3 --max-time 600 -o "$inputs/$alpine" "$alpine_url"
 fi
 printf '%s  %s\n' "$alpine_sha" "$inputs/$alpine" | sha256sum -c -
-if ! printf '%s  %s\n' "$busybox_sha" "$inputs/$busybox" | sha256sum --status -c - 2> /dev/null; then
-    curl -fsSL --retry 3 --max-time 600 -o "$inputs/$busybox" "$busybox_url"
-fi
-printf '%s  %s\n' "$busybox_sha" "$inputs/$busybox" | sha256sum -c -
 for package in "${openrc_packages[@]}"; do
     if [[ ! -f $inputs/$package ]]; then
         curl -fsSL --retry 3 --max-time 600 -o "$inputs/$package" "$openrc_url/$package"
@@ -166,6 +157,18 @@ export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 echo "== build: kernel ($(basename -- "$uml_dir/kernel/shell.tsv")) =="
 bash kernel/mainline-6.18/build-disk-kernel.sh "$linux" "$OHOS_NDK" "$work/kernel" "$uml_dir/kernel/shell.tsv"
 
+echo "== build: kernel features =="
+# Docker needs these in the guest kernel; a fragment typo or a Kconfig
+# dependency change must fail the build instead of the first container run.
+for option in CGROUP_BPF CGROUP_FREEZER CGROUP_DEVICE OVERLAY_FS KEYS NET_CORE \
+    BRIDGE VETH NETFILTER NETFILTER_ADVANCED NETFILTER_XTABLES_LEGACY \
+    IP_NF_IPTABLES_LEGACY IP_NF_IPTABLES IP_NF_FILTER IP_NF_NAT \
+    IP_NF_TARGET_MASQUERADE BRIDGE_NETFILTER NETFILTER_XT_MATCH_CONNTRACK \
+    NETFILTER_XT_TARGET_MASQUERADE NF_TABLES NFT_COMPAT NFT_NAT NFT_MASQ NFT_CT; do
+    grep -qx "CONFIG_${option}=y" "$work/kernel/.config" ||
+        { printf 'kernel lacks Docker prerequisite CONFIG_%s=y\n' "$option" >&2; exit 1; }
+done
+
 echo "== build: workers =="
 # One worker per execution engine, both from the same SMP kernel contract:
 # phone ships the gadget worker, tablet and 2in1 the AArch64 JIT worker. The
@@ -199,11 +202,6 @@ build_worker "$work/worker-jit" jit -DUML_OHOS_A64_JIT=ON
 echo "== build: seed disk =="
 rm -rf -- "$work/disk"
 bash "$uml_dir/guest/build-seed-disk.sh" "$uml_ws" "$inputs/$alpine" "$work/disk" "$inputs"
-
-echo "== build: boot ramdisk =="
-mkdir -p -- "$work/assets"
-bash tools/rootfs/build-shell-initramfs.sh "$work/kernel/usr/gen_init_cpio" "$inputs/$busybox" \
-    "$work/assets/hish-alpine-initramfs.cpio.gz" "$kernarium"
 
 echo "== build: staging and acceptance =="
 bash "$uml_dir/stage-artifacts.sh" --update-manifest

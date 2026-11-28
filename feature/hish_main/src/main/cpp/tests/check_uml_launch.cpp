@@ -52,7 +52,13 @@ void starts_from_the_worker_defaults()
     expect(session.diagnostics == nullptr && session.disk_path == nullptr &&
         session.readonly_disk_path == nullptr, "no disk path or diagnostics are forced");
     expect(session.enable_vsock == 0 && session.enable_network == 0, "devices stay off unless requested");
-    expect(session.guest_arg_count == 0 && session.guest_args == nullptr, "no guest arguments by default");
+    expect(session.initramfs_fd == -1 && session.initramfs_offset == 0 && session.initramfs_length == 0,
+        "no initramfs selects a direct root boot");
+    expect(session.guest_arg_count == 4, "the direct root boot passes four guest arguments");
+    expect(std::strcmp(session.guest_args[0], "root=/dev/ubda1") == 0, "root device");
+    expect(std::strcmp(session.guest_args[1], "rw") == 0, "writable root");
+    expect(std::strcmp(session.guest_args[2], "rootfstype=ext4") == 0, "root filesystem type");
+    expect(std::strcmp(session.guest_args[3], "init=/init") == 0, "default guest init");
     expect(session.host_forward_count == 0 && session.host_forwards[0][0] == '\0',
         "no host forwards by default");
     expect(session.guest_memory_bytes == 512ULL * kMib, "memory defaults to the 512 MiB window");
@@ -117,7 +123,8 @@ void passes_the_read_only_hint_only_when_requested()
         auto inputs = minimal_inputs();
         UmlLaunchRequest request;
         expect(request.Build(inputs) == 0, "request builds without the hint");
-        expect(request.get()->session.guest_arg_count == 0, "a writable shared folder adds no guest argument");
+        expect(request.get()->session.guest_arg_count == 4,
+            "a writable shared folder adds no guest argument");
     }
     {
         auto inputs = minimal_inputs();
@@ -125,8 +132,29 @@ void passes_the_read_only_hint_only_when_requested()
         UmlLaunchRequest request;
         expect(request.Build(inputs) == 0, "request builds with the hint");
         const auto &session = request.get()->session;
-        expect(session.guest_arg_count == 1, "the read-only hint is one guest argument");
-        expect(std::strcmp(session.guest_args[0], "hish_shared_ro=1") == 0, "guest argument is hish_shared_ro=1");
+        expect(session.guest_arg_count == 5, "the read-only hint is one more guest argument");
+        expect(std::strcmp(session.guest_args[4], "hish_shared_ro=1") == 0,
+            "guest argument is hish_shared_ro=1");
+    }
+}
+
+void carries_the_guest_init()
+{
+    {
+        auto inputs = minimal_inputs();
+        inputs.init = "/sbin/init";
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with a distro init");
+        const auto &session = request.get()->session;
+        expect(std::strcmp(session.guest_args[3], "init=/sbin/init") == 0,
+            "the configured init reaches the kernel command line");
+    }
+    for (const char *init : {"", "init", "/init with space", "/init\"quoted"}) {
+        auto inputs = minimal_inputs();
+        inputs.init = init;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL,
+            std::string("init '") + init + "' is refused");
     }
 }
 
@@ -223,19 +251,18 @@ void places_host_forwards_in_the_session()
     }
 }
 
-void carries_the_media_and_report_descriptors()
+void carries_the_console_and_report_descriptors()
 {
     auto inputs = minimal_inputs();
     inputs.console_fd = 5;
-    inputs.initramfs_fd = 6;
-    inputs.initramfs_length = 1022141;
     inputs.report_fd = 7;
     inputs.enable_network = true;
     UmlLaunchRequest request;
-    expect(request.Build(inputs) == 0, "request builds with media");
+    expect(request.Build(inputs) == 0, "request builds with descriptors");
     const auto &session = request.get()->session;
-    expect(session.console_fd == 5 && session.initramfs_fd == 6, "console and ramdisk descriptors");
-    expect(session.initramfs_offset == 0 && session.initramfs_length == 1022141, "ramdisk media range");
+    expect(session.console_fd == 5, "console descriptor");
+    expect(session.initramfs_fd == -1 && session.initramfs_offset == 0 && session.initramfs_length == 0,
+        "the initramfs descriptor is absent");
     expect(request.get()->report_fd == 7, "exit report descriptor");
     expect(std::strcmp(session.management_dir, "/data/storage/el2/cache/uml-management") == 0,
         "management console directory");
@@ -301,11 +328,12 @@ int main(int argc, char **argv)
     carries_the_session_cpu_count();
     places_the_shared_folders_in_slot_order();
     passes_the_read_only_hint_only_when_requested();
+    carries_the_guest_init();
     owns_the_strings_the_request_borrows();
     describes_the_persistent_disk();
     describes_a_direct_disk_image();
     places_host_forwards_in_the_session();
-    carries_the_media_and_report_descriptors();
+    carries_the_console_and_report_descriptors();
     rejects_paths_the_worker_would_reject();
     loads_a_worker_with_the_expected_contract(stubs);
     rejects_a_worker_built_against_other_headers(stubs);

@@ -6,12 +6,12 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 
 | 路径 | 内容 |
 |---|---|
-| `build.sh` | 一键构建：内核、worker、种子盘、initramfs、装配、验收 |
+| `build.sh` | 一键构建：内核、worker、种子盘、装配、验收 |
 | `stage-artifacts.sh` | 校验产物、更新清单、生成合同头、装配进 HiSH |
 | `check-artifacts.sh` | 验收：清单、主机检查、落位文件、HAP 构建与包内抽查 |
 | `kernel/shell.tsv`、`kernel/shell.config` | HiSH 内核清单：arm64、system、network、hostfs，另开 Magic SysRq |
 | `guest/alpine-init` | Alpine guest 的 PID 1 |
-| `guest/uml-init-systemd` | systemd 发行版 Native 镜像的参考入口 |
+| `guest/init-systemd` | systemd 发行版 Native 镜像的参考 `/init` |
 | `guest/motd`、`guest/rc-start`、`guest/interfaces` | 登录文案、OpenRC 启动脚本、DHCP 网络配置 |
 | `guest/openrc-packages.sha256` | 固定版本的 OpenRC 包清单 |
 | `guest/build-seed-disk.sh`、`guest/alpine-arm64.sha256` | Alpine 种子盘 |
@@ -28,7 +28,7 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 | 内核 `vmlinux` | `feature/hish_main/libs/arm64-v8a/libuml_kernel_image.so`（共享 HAR，两个产品都用） |
 | gadget worker | `product/phone/libs/arm64-v8a/libuml_shell_worker.so` |
 | A64 JIT worker | `product/tablet/libs/arm64-v8a/libuml_shell_worker.so`（tablet 和 2in1） |
-| initramfs、种子盘 | `feature/hish_main/src/main/resources/rawfile/vm/uml/`，首启由 EntryAbility 抽取到应用数据目录 |
+| 种子盘 | `feature/hish_main/src/main/resources/rawfile/vm/uml/`，首启由 EntryAbility 抽取到应用数据目录 |
 
 HAP 把共享 HAR 和产品模块的原生库打进同一个 `libs/arm64-v8a/`，worker 在自己的运行目录里按路径找到内核。worker 只放在产品模块里：同一目录出现两份同名库会互相覆盖。
 
@@ -49,12 +49,11 @@ JIT worker 的引擎策略是 uml-ohos 的 `UML_OHOS_A64_ENGINE=auto`：可执�
 - HarmonyOS Command Line Tools：`export TOOL_HOME=…`，与 `deps/Makefile` 的约定相同，脚本不内置任何本机路径。
 - 工具：`git python3 cmake curl sha256sum ar tar gzip sfdisk mkfs.ext4 e2fsck cc c++ flex bison make qemu-aarch64`（最后一项来自 `qemu-user` 包，供 init 检查使用）。
 - uml-ohos checkout，默认 `<仓库>/.temp/uml-ohos`，可用 `UML_OHOS_WS` 指定。需要提供通用 worker 入口 `UmlWorkerRun` 和共享 overlay 中 HostFS 目录槽位的版本。
-- 首次运行需要联网：克隆 Kernarium、重放 Linux 源码、下载 Alpine minirootfs 与 Debian 的 busybox-static。默认使用上游地址；受限网络下用环境变量指向镜像：
+- 首次运行需要联网：克隆 Kernarium、重放 Linux 源码、下载 Alpine minirootfs。默认使用上游地址；受限网络下用环境变量指向镜像：
 
 ```sh
 export KERNARIUM_URL=https://gh-proxy.com/https://github.com/imxieyi/Kernarium
 export ALPINE_URL=https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz
-export BUSYBOX_URL=https://mirrors.tuna.tsinghua.edu.cn/debian/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb
 export OPENRC_URL=https://mirrors.aliyun.com/alpine/v3.24/main/aarch64
 ```
 
@@ -72,17 +71,17 @@ bash deps/uml/build.sh --no-hap         # 跳过 HAP 构建
 bash deps/uml/check-artifacts.sh        # 只验收
 ```
 
-`build.sh` 每个阶段打印名称，任一阶段失败即停止。前置项（Kernarium、运行时快照、网络依赖、下载输入）只生成一次并复用；运行时快照按 uml-ohos 的移植补丁集指纹失效。`--clean` 只删除产物：`<UML_OHOS_WS>/.build/hish/` 下的 `kernel/`、`worker/`、`worker-jit/`、`disk/`、`assets/`。
+`build.sh` 每个阶段打印名称，任一阶段失败即停止。前置项（Kernarium、运行时快照、网络依赖、下载输入）只生成一次并复用；运行时快照按 uml-ohos 的移植补丁集指纹失效。`--clean` 只删除产物：`<UML_OHOS_WS>/.build/hish/` 下的 `kernel/`、`worker/`、`worker-jit/`、`disk/`。
 
 验收通过的判据：
 
 1. `artifacts.sha256` 与 uml-ohos 构建输出一致。
 2. 两个 worker 都导出 `UmlWorkerRun`，内嵌的启动合同摘要等于用 uml-ohos 头文件计算的值，内核导入摘要等于 `vmlinux.contract` 的值，两者摘要一致，渲染器标记为 `none`；gadget worker 不含 `UML_A64_ENGINE=jit` 标记，JIT worker 含该标记。
 3. `feature/hish_main/src/main/cpp/tests/check.sh`：控制台输入过滤、mconsole 客户端、关机阶梯、启动请求、启动接口布局。
-4. `tests/check-alpine-init.sh`：用 Alpine 自带的 arm64 busybox 在 qemu 下运行 init，覆盖 poweroff/halt/reboot 请求、`exit`、共享文件夹的读写与只读挂载。
-5. 两个产品的 HAP 均构建成功：包内内核和各自 worker 等于装配文件经 `llvm-strip --strip-all` 的结果（hvigor 打包时会 strip），两个 rawfile 与装配文件逐字节一致；phone 包内的 worker 不带 JIT 标记，tablet 包内的带 JIT 标记。
+4. `tests/check-alpine-init.sh`：用 Alpine 自带的 arm64 busybox 在 qemu 下运行 init，覆盖 poweroff/halt/reboot 请求、`exit`、devtmpfs/proc/sys 挂载、共享文件夹的读写与只读挂载。
+5. 两个产品的 HAP 均构建成功：包内内核和各自 worker 等于装配文件经 `llvm-strip --strip-all` 的结果（hvigor 打包时会 strip），种子盘 rawfile 与装配文件逐字节一致；phone 包内的 worker 不带 JIT 标记，tablet 包内的带 JIT 标记。
 
-`build.sh` 每次构建后重写 `artifacts.sha256`。同一 uml-ohos 提交下两次从零构建，worker、种子盘、initramfs 逐字节一致，内核 `vmlinux` 的哈希不同，所以重新构建后要重新装配清单，不能只跑校验。
+`build.sh` 每次构建后重写 `artifacts.sha256`。同一 uml-ohos 提交下两次从零构建，worker、种子盘逐字节一致，内核 `vmlinux` 的哈希不同，所以重新构建后要重新装配清单，不能只跑校验。
 
 ## 对接方式
 
@@ -92,26 +91,17 @@ bash deps/uml/check-artifacts.sh        # 只验收
 - **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/shared`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
 - **端口映射**：每条映射在 guest 网卡打开前注册到 SLiRP，最多 16 条，只支持 IPv4。省略地址时宿主默认 `127.0.0.1`、guest 默认 DHCP 租约 `10.0.2.15`；HiSH 为与 QEMU 对齐显式绑定 `0.0.0.0`。宿主端口被占用或低于 1024 时该条映射不生效，网络本身仍会启动。
 - **guest**：主机名 `hish`，登录 shell 从 `/root` 启动；启动前清屏并显示 uptime 与 `/etc/motd`，与 QEMU 引擎一致；OpenRC 已安装但开机不启动，`rc-start` 启动，和 QEMU 相同；`/etc/apk/repositories` 指向阿里云镜像。
+- **Docker**：内核默认启用 overlayfs、cgroup2 的 devices/freezer 控制器、bridge/veth、nf_tables 与 legacy iptables NAT（Alpine 的 `iptables` 走 nft 后端）。Docker 本身不在种子盘内：`apk add docker` 后先 `rc-start`，再 `rc-service docker start`；docker 的 OpenRC 服务依赖 `cgroups`，由它挂载 `/sys/fs/cgroup`。内置 1 GiB 种子盘只够少量镜像；大量镜像使用 2 GiB 以上的自定义 Native 镜像。Docker Hub 在受限网络下不可达，需要配置 registry mirror，或 `docker load` / `docker import` 本地镜像。容器与 guest 共用 UML 内核，不能作为不可信负载的隔离边界。
 - **内存**：按 1 MiB 粒度传入，uml-ohos 按请求大小推导 `DeviceNativeKernelGeometry`。HiSH 的 Native 上限是 9215 MiB（48–62 GiB 窗口，扣除 4 GiB 辅助上限和 1 GiB+44 KiB 固定保留）；16 GiB 放不下。创建页复用 QEMU 的宿主档位，因此 Native 列表最多到 8 GiB。
 - **磁盘**：种子盘首次展开为 1 GiB 稀疏镜像，之后复用。
 
 ## Native 镜像规范 v1
 
-`engine=uml` 的自定义镜像为 raw 磁盘：GPT、唯一 Linux 分区（起始 LBA 2048）、ext4，aarch64 用户空间。启动 ramdisk 以 `/dev/ubda1` 为根，入口固定为镜像内的 `/usr/local/sbin/uml-init`。
+`engine=uml` 的自定义镜像为 raw 磁盘：GPT、唯一 Linux 分区（起始 LBA 2048）、ext4，aarch64 用户空间。内核以 `/dev/ubda1` 为根直接启动，执行镜像内的 `/init`；不经过 initramfs。
 
-`uml-init` 负责挂载 `/dev/pts`、`/tmp`、HostFS 槽位 0/1，读取 `hish_shared_ro=1`，在 `/dev/hvc0` 输出 `[HiSH] Guest ready`，然后启动登录 shell 或 `exec /sbin/init`。使用 systemd 的发行版可参考 `guest/uml-init-systemd`；Alpine 种子盘使用 `guest/alpine-init`。
+`/init` 负责挂载 devtmpfs、proc、sys、`/dev/pts`、`/tmp`、HostFS 槽位 0/1，读取 `hish_shared_ro=1`，在 `/dev/hvc0` 输出 `[HiSH] Guest ready`，然后启动登录 shell 或 `exec /sbin/init`。使用 systemd 的发行版可参考 `guest/init-systemd`；Alpine 种子盘使用 `guest/alpine-init`。
 
 v1 只接受未压缩的 `.img`。应用内的镜像管理会校验 GPT/ext4 布局；入口是否存在由 guest 启动日志报告。用户指南“镜像制作”页面包含 Ubuntu Base 的完整制作步骤。
-
-## 待真机验证
-
-构建机无法覆盖的部分：
-
-- 关机阶梯两级 guest 侧路径：`poweroff` 触发的 `/sbin/poweroff` usermodehelper 在嵌入式执行器上能否执行；`sysrq i` 是否生效。
-- HostFS 槽位在 OHOS 应用沙箱内的目录 fd 行为，以及只读挂载。
-- UML 端口映射：宿主监听、guest 服务连通性，以及端口占用时的回退。
-- gadget 执行器、控制台、网络与终端 resize 的实际表现。
-- tablet 和 2in1 实际走 A64 JIT：启动日志 `UMLA64` 标签应出现 `UML_A64_ENGINE=jit`；发布签名下 Profile 的 ACL 是否放行可写代码内存；JIT 不可用时回落到 gadget 的日志原因。
 
 ## 已知限制
 

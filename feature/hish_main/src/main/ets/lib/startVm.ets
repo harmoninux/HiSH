@@ -63,6 +63,7 @@ function startUmlVm(options: VmOptions): boolean {
     serialUnixSocket: options.serialUnixSocket,
     memory,
     cpu,
+    init: options.init.length > 0 ? options.init : '/init',
     imagePath,
     diskName,
     sharedFolderDir: options.sharedFolder ?? '',

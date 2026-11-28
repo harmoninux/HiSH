@@ -340,16 +340,16 @@ export default struct EditEmulatorContent {
       }
       .attributeModifier(this.blockStyle)
 
-      if (this.emulator.engine !== 'uml') {
-        BlockTitle({ content: $r('app.string.setting_advanced') })
-        Column() {
-          SettingItem({
-            title: $r('app.string.setting_init_script'),
-            subTitle: $r('app.string.setting_init_desc'),
-            content: () => {
-              this.initSetting()
-            }
-          })
+      BlockTitle({ content: $r('app.string.setting_advanced') })
+      Column() {
+        SettingItem({
+          title: $r('app.string.setting_init_script'),
+          subTitle: $r('app.string.setting_init_desc'),
+          content: () => {
+            this.initSetting()
+          }
+        })
+        if (this.emulator.engine !== 'uml') {
           SettingItem({
             title: $r('app.string.setting_root_device'),
             subTitle: $r('app.string.setting_root_desc'),
@@ -358,8 +358,8 @@ export default struct EditEmulatorContent {
             }
           })
         }
-        .attributeModifier(this.blockStyle)
       }
+      .attributeModifier(this.blockStyle)
     }
     .enabled(this.editing)
     .width('100%')
@@ -443,7 +443,7 @@ export default struct EditEmulatorContent {
       return this.getResourceString('setting_port_mapping_limit')
     }
 
-    if (this.emulator.engine !== 'uml' && this.emulator.init.length === 0) {
+    if (this.emulator.init.length === 0) {
       return this.getResourceString('err_need_init')
     }
 

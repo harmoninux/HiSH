@@ -13,7 +13,7 @@
 #         (staged as feature/hish_main/src/main/resources/rawfile/vm/uml/hish-alpine.img.gz)
 #
 # The disk holds the Alpine base system and this directory's alpine-init as
-# /usr/local/sbin/uml-init, the entry the uml-ohos boot ramdisk switches to.
+# /init, the PID 1 the kernel starts on a direct root boot.
 # The tarball is checked against alpine-arm64.sha256; the OpenRC packages are
 # installed offline with the guest's own apk under qemu-aarch64. Needs root or
 # passwordless sudo (rootfs ownership), tar, sfdisk, mkfs.ext4, e2fsck, gzip
@@ -64,10 +64,22 @@ printf 'hish\n' | "${root_cmd[@]}" tee "$rootfs/etc/hostname" > /dev/null
 "${root_cmd[@]}" install -D -m 0644 "$hish/interfaces" "$rootfs/etc/network/interfaces"
 "${root_cmd[@]}" install -d -m 0755 "$rootfs/etc/runlevels/default"
 "${root_cmd[@]}" ln -sfn /etc/init.d/networking "$rootfs/etc/runlevels/default/networking"
-"${root_cmd[@]}" install -D -m 0755 "$hish/alpine-init" "$rootfs/usr/local/sbin/uml-init"
+"${root_cmd[@]}" install -D -m 0755 "$hish/alpine-init" "$rootfs/init"
+# Direct root boot executes /init; the kernel panics without it.
+test -x "$rootfs/init"
 # Same login message the QEMU image shows; alpine-init clears the kernel log
 # and prints this before it starts the shell.
 "${root_cmd[@]}" install -D -m 0644 "$hish/motd" "$rootfs/etc/motd"
+# apk writes the invocation path (a random mktemp directory) and the wall clock
+# into this log. Neither belongs in the shipped image, and both change every
+# build.
+"${root_cmd[@]}" rm -f "$rootfs/var/log/apk.log"
+# install(1) stamps the files it writes with the current time. Normalize every
+# inode mtime to the build epoch so two builds of the same inputs produce the
+# same ext4 image; mke2fs itself takes its own timestamps from
+# SOURCE_DATE_EPOCH.
+epoch=${SOURCE_DATE_EPOCH:-$(git -C "$uml_ws" log -1 --format=%ct)}
+"${root_cmd[@]}" find "$rootfs" -exec touch -h -d "@$epoch" {} +
 record_alpine_disk_inputs "$base"
 write_guest_disk "$profile" "$size_mib" "$disk_id" "$part_id" "$fs_id"
 
