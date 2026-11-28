@@ -1774,7 +1774,11 @@
     },
     {
       "name": "native_image_builtin",
-      "value": "Alpine Linux (built-in)"
+      "value": "Alpine Linux (User mode)"
+    },
+    {
+      "name": "default_rootfs_image_name",
+      "value": "Alpine Linux (QEMU)"
     },
     {
       "name": "err_need_image",
@@ -1810,7 +1814,7 @@
     },
     {
       "name": "label_native_spec",
-      "value": "Image spec"
+      "value": "Image standard"
     },
     {
       "name": "value_native_partition_layout",
@@ -1818,11 +1822,11 @@
     },
     {
       "name": "value_native_spec_ok",
-      "value": "User mode image"
+      "value": "Meets the User mode image standard"
     },
     {
       "name": "value_native_spec_invalid",
-      "value": "Not a valid User mode image"
+      "value": "Does not meet the User mode image standard"
     },
     {
       "name": "msg_native_image_invalid",
@@ -1843,6 +1847,18 @@
     {
       "name": "msg_native_builtin_disk_missing",
       "value": "Start the emulator once before exporting its built-in disk."
+    },
+    {
+      "name": "msg_builtin_image_export",
+      "value": "Built-in image cannot be exported"
+    },
+    {
+      "name": "label_image_source",
+      "value": "Image source"
+    },
+    {
+      "name": "value_builtin_image_source",
+      "value": "Built-in seed disk"
     },
     {
       "name": "guide_image_build_title",
