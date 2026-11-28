@@ -79,7 +79,7 @@ function invalid(format: ImageFormat | 'unknown', size: number, error: string,
  *
  * qcow2 images are recognised by their magic and reported as valid; the QEMU
  * engine performs the deeper checks. Native images must follow the HiSH
- * Native Image v1 layout: GPT, one Linux filesystem partition at LBA 2048,
+ * Native Image layout: GPT, one Linux filesystem partition at LBA 2048,
  * ext4 filesystem. The boot entry inside ext4 is checked by the guest boot,
  * not here.
  */

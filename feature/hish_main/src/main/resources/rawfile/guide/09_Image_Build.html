@@ -65,7 +65,7 @@
         <tr><td>终端</td><td>串口终端</td><td>hvc0 终端</td></tr>
     </table>
 
-    <h2>User mode 镜像规范 v1</h2>
+    <h2>User mode 镜像规范</h2>
     <ul>
         <li>文件：raw 磁盘镜像，扩展名 <code>.img</code>，大小按 512 字节对齐，建议 1–8 GiB。</li>
         <li>分区：GPT，唯一一个 Linux 文件系统分区，起始 LBA 2048。</li>
@@ -181,10 +181,10 @@ sudo umount /mnt/hish-root
 sudo e2fsck -f "$LOOP"p1
 sudo losetup -d "$LOOP"</code></pre>
 
-    <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 User mode v1 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode 引擎和该镜像。</p>
+    <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 User mode 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode 引擎和该镜像。</p>
 
     <blockquote>
-        <p class="note">v1 只导入未压缩的 <code>.img</code>。传输时可以用 gzip 压缩，导入前先解压。镜像会被复制到应用目录，创建模拟器时再复制一份作为该模拟器的可写磁盘。</p>
+        <p class="note">当前只导入未压缩的 <code>.img</code>。传输时可以用 gzip 压缩，导入前先解压。镜像会被复制到应用目录，创建模拟器时再复制一份作为该模拟器的可写磁盘。</p>
     </blockquote>
 
     <h2>验证与排查</h2>
