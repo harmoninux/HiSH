@@ -6,7 +6,7 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 
 | 路径 | 内容 |
 |---|---|
-| `build.sh` | 一键构建：内核、worker、种子盘、装配、验收 |
+| `build.sh` | 一键构建：内核、worker、种子盘、extent 容器、装配、验收 |
 | `stage-artifacts.sh` | 校验产物、更新清单、生成合同头、装配进 HiSH |
 | `check-artifacts.sh` | 验收：清单、主机检查、落位文件、HAP 构建与包内抽查 |
 | `kernel/shell.tsv`、`kernel/shell.config` | HiSH 内核清单：arm64、system、network、hostfs，另开 Magic SysRq |
@@ -14,7 +14,8 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 | `guest/init-systemd` | systemd 发行版 Native 镜像的参考 `/init` |
 | `guest/motd`、`guest/rc-start`、`guest/interfaces` | 登录文案、OpenRC 启动脚本、DHCP 网络配置 |
 | `guest/openrc-packages.sha256` | 固定版本的 OpenRC 包清单 |
-| `guest/build-seed-disk.sh`、`guest/alpine-arm64.sha256` | Alpine 种子盘 |
+| `guest/build-seed-disk.sh`、`guest/alpine-arm64.sha256` | 128 GiB Alpine 稀疏种子盘 |
+| `guest/seed-container.py` | extent 容器的打包、校验与还原 |
 | `abi/uml_worker_abi.h` | HiSH 自有的启动接口声明（与 uml-ohos 头文件逐字段比对） |
 | `abi/uml_worker_contract.h` | 生成：所装配 worker 的两个合同摘要 |
 | `launch-contract/` | 用 uml-ohos 自己的函数计算启动合同摘要的微型 CMake 工程 |
@@ -28,7 +29,7 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 | 内核 `vmlinux` | `feature/hish_main/libs/arm64-v8a/libuml_kernel_image.so`（共享 HAR，两个产品都用） |
 | gadget worker | `product/phone/libs/arm64-v8a/libuml_shell_worker.so` |
 | A64 JIT worker | `product/tablet/libs/arm64-v8a/libuml_shell_worker.so`（tablet 和 2in1） |
-| 种子盘 | `feature/hish_main/src/main/resources/rawfile/vm/uml/`，首启由 EntryAbility 抽取到应用数据目录 |
+| 种子 extent 容器 | `feature/hish_main/src/main/resources/rawfile/vm/uml/`，首启由 EntryAbility 抽取到应用数据目录，再由应用物化成 128 GiB 稀疏盘 |
 
 HAP 把共享 HAR 和产品模块的原生库打进同一个 `libs/arm64-v8a/`，worker 在自己的运行目录里按路径找到内核。worker 只放在产品模块里：同一目录出现两份同名库会互相覆盖。
 
@@ -79,9 +80,9 @@ bash deps/uml/check-artifacts.sh        # 只验收
 2. 两个 worker 都导出 `UmlWorkerRun`，内嵌的启动合同摘要等于用 uml-ohos 头文件计算的值，内核导入摘要等于 `vmlinux.contract` 的值，两者摘要一致，渲染器标记为 `none`；gadget worker 不含 `UML_A64_ENGINE=jit` 标记，JIT worker 含该标记。
 3. `feature/hish_main/src/main/cpp/tests/check.sh`：控制台输入过滤、mconsole 客户端、关机阶梯、启动请求、启动接口布局。
 4. `tests/check-alpine-init.sh`：用 Alpine 自带的 arm64 busybox 在 qemu 下运行 init，覆盖 poweroff/halt/reboot 请求、`exit`、devtmpfs/proc/sys 挂载、共享文件夹的读写与只读挂载。
-5. 两个产品的 HAP 均构建成功：包内内核和各自 worker 等于装配文件经 `llvm-strip --strip-all` 的结果（hvigor 打包时会 strip），种子盘 rawfile 与装配文件逐字节一致；phone 包内的 worker 不带 JIT 标记，tablet 包内的带 JIT 标记。
+5. 两个产品的 HAP 均构建成功：包内内核和各自 worker 等于装配文件经 `llvm-strip --strip-all` 的结果（hvigor 打包时会 strip），种子 extent 容器 rawfile 与装配文件逐字节一致；phone 包内的 worker 不带 JIT 标记，tablet 包内的带 JIT 标记。
 
-`build.sh` 每次构建后重写 `artifacts.sha256`。同一 uml-ohos 提交下两次从零构建，worker、种子盘逐字节一致，内核 `vmlinux` 的哈希不同，所以重新构建后要重新装配清单，不能只跑校验。
+`build.sh` 每次构建后重写 `artifacts.sha256`。同一 uml-ohos 提交下两次从零构建，worker、种子 extent 容器逐字节一致，内核 `vmlinux` 的哈希不同，所以重新构建后要重新装配清单，不能只跑校验。
 
 ## 对接方式
 
@@ -91,9 +92,9 @@ bash deps/uml/check-artifacts.sh        # 只验收
 - **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/shared`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
 - **端口映射**：每条映射在 guest 网卡打开前注册到 SLiRP，最多 16 条，只支持 IPv4。省略地址时宿主默认 `127.0.0.1`、guest 默认 DHCP 租约 `10.0.2.15`；HiSH 为与 QEMU 对齐显式绑定 `0.0.0.0`。宿主端口被占用或低于 1024 时该条映射不生效，网络本身仍会启动。
 - **guest**：主机名 `hish`，登录 shell 从 `/root` 启动；启动前清屏并显示 uptime 与 `/etc/motd`，与 QEMU 引擎一致；OpenRC 已安装但开机不启动，`rc-start` 启动，和 QEMU 相同；`/etc/apk/repositories` 指向阿里云镜像。
-- **Docker**：内核默认启用 overlayfs、cgroup2 的 devices/freezer 控制器、bridge/veth、nf_tables 与 legacy iptables NAT（Alpine 的 `iptables` 走 nft 后端）。Docker 本身不在种子盘内：`apk add docker` 后先 `rc-start`，再 `rc-service docker start`；docker 的 OpenRC 服务依赖 `cgroups`，由它挂载 `/sys/fs/cgroup`。内置 1 GiB 种子盘只够少量镜像；大量镜像使用 2 GiB 以上的自定义 Native 镜像。Docker Hub 在受限网络下不可达，需要配置 registry mirror，或 `docker load` / `docker import` 本地镜像。容器与 guest 共用 UML 内核，不能作为不可信负载的隔离边界。
+- **Docker**：内核默认启用 overlayfs、cgroup2 的 devices/freezer 控制器、bridge/veth、nf_tables 与 legacy iptables NAT（Alpine 的 `iptables` 走 nft 后端）。Docker 本身不在种子盘内：`apk add docker` 后先 `rc-start`，再 `rc-service docker start`；docker 的 OpenRC 服务依赖 `cgroups`，由它挂载 `/sys/fs/cgroup`。内置盘 128 GiB，按实际写入增长，镜像空间不再受 1 GiB 限制。Docker Hub 在受限网络下不可达，需要配置 registry mirror，或 `docker load` / `docker import` 本地镜像。容器与 guest 共用 UML 内核，不能作为不可信负载的隔离边界。
 - **内存**：按 1 MiB 粒度传入，uml-ohos 按请求大小推导 `DeviceNativeKernelGeometry`。HiSH 的 Native 上限是 9215 MiB（48–62 GiB 窗口，扣除 4 GiB 辅助上限和 1 GiB+44 KiB 固定保留）；16 GiB 放不下。创建页复用 QEMU 的宿主档位，因此 Native 列表最多到 8 GiB。
-- **磁盘**：种子盘首次展开为 1 GiB 稀疏镜像，之后复用。
+- **磁盘**：首次启动把 extent 容器物化成 128 GiB 稀疏盘，GPT 和 ext4 在构建时已按 128 GiB 建好，实际写入约 18 MB，之后复用。内核启动参数带 `rootflags=noinit_itable`，ext4 只在实际分配 inode 的 block group 初始化 inode table；否则 `ext4lazyinit` 会在首启后台写约 2 GiB。
 
 ## Native 镜像规范 v1
 

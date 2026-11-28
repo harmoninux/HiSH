@@ -53,7 +53,7 @@
 <body>
 <div class="markdown-body">
     <h1>镜像制作</h1>
-    <p>User mode（新版）引擎使用 raw 磁盘镜像，QEMU（旧版）引擎使用 qcow2 镜像。本指南说明 User mode 镜像规范，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
+    <p>User mode（新版）引擎使用 raw 磁盘镜像，QEMU（旧版）引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像使用镜像自身的大小。本指南说明 User mode 镜像规范，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
 
     <h2>新旧镜像的区别</h2>
     <table>

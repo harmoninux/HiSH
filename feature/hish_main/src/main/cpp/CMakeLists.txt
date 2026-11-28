@@ -49,13 +49,14 @@ check_function_exists(vfork           LIBVNCSERVER_HAVE_VFORK)
 # Crypto - use builtin only (simplest for HarmonyOS)
 set(CRYPTO_SOURCES ${COMMON_DIR}/crypto_included.c ${COMMON_DIR}/sha1.c ${COMMON_DIR}/d3des.c)
 
-# zlib - required for zlib/tight/zrle encodings
+# zlib - required for zlib/tight/zrle encodings and for unpacking the UML
+# seed container on first launch.
 find_package(ZLIB)
 if(ZLIB_FOUND)
     message(STATUS "zlib found: ${ZLIB_LIBRARIES}")
     set(LIBVNCSERVER_HAVE_LIBZ 1)
 else()
-    message(WARNING "zlib not found — zlib/tight/zrle encodings will be unavailable")
+    message(FATAL_ERROR "zlib is required for the UML seed container")
 endif()
 
 check_type_size(pid_t     LIBVNCSERVER_PID_T)
@@ -107,6 +108,7 @@ include_directories(
 add_library(hish_main SHARED
     napi_init.cpp
     napi_uml.cpp
+    uml_disk.cpp
     napi_vnc.cpp
     vnc_client.cpp
     vnc_renderer.cpp

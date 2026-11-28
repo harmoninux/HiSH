@@ -6,6 +6,7 @@
 #include "include/napi_uml.hpp"
 
 #include "include/uml_console_filter.hpp"
+#include "include/uml_disk.hpp"
 #include "include/uml_launch.hpp"
 #include "include/uml_mconsole.hpp"
 #include "include/uml_shutdown.hpp"
@@ -39,8 +40,6 @@ extern napi_threadsafe_function on_shutdown_callback;
 void serial_output_worker(const char *unix_socket_path);
 
 namespace {
-
-constexpr uint64_t kUmlDiskBytes = 1ULL << 30;
 
 // Each rung of the shutdown ladder waits this long for the guest to end.
 constexpr int kUmlStopWaitMs = 8000;
@@ -380,11 +379,50 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     }
     unlink((management_dir + "/mconsole").c_str());
 
+    const std::string disk_dir = files_dir + "/vm/uml";
+    const std::string built_in_disk = disk_name;
+    std::string resolved_image = image_path;
     int seed_fd = -1;
     if (image_path.empty()) {
-        seed_fd = open((files_dir + "/vm/uml/hish-alpine.img.gz").c_str(), O_RDONLY | O_CLOEXEC);
+        seed_fd = open((disk_dir + "/hish-alpine.extents.gz").c_str(), O_RDONLY | O_CLOEXEC);
         if (seed_fd < 0)
             OH_LOG_WARN(LOG_APP, "open disk seed failed (keep existing image): errno=%{public}d", errno);
+        const std::string disk_path = disk_dir + "/" + built_in_disk;
+        if (seed_fd >= 0) {
+            const uint64_t seed_length = fd_size(seed_fd);
+            // UML mode is unreleased; a disk of another size comes from an
+            // earlier layout and is replaced from the seed. The old file stays
+            // in place until the replacement is complete.
+            struct stat old_disk {};
+            if (stat(disk_path.c_str(), &old_disk) == 0 && S_ISREG(old_disk.st_mode) &&
+                static_cast<uint64_t>(old_disk.st_size) != hish::UmlDiskBytes)
+                OH_LOG_WARN(LOG_APP, "replacing the UML disk (%{public}d MiB)",
+                    static_cast<int>(old_disk.st_size / (1024 * 1024)));
+            const int prepared = hish::PrepareUmlDisk(disk_dir, built_in_disk, hish::UmlDiskBytes, seed_fd,
+                seed_length);
+            if (prepared != 0) {
+                OH_LOG_ERROR(LOG_APP, "prepare the UML disk failed: errno=%{public}d", prepared);
+                close(seed_fd);
+                uml_running = false;
+                return false;
+            }
+            OH_LOG_INFO(LOG_APP, "UML disk ready: %{public}s, %{public}d MiB sparse", disk_path.c_str(),
+                static_cast<int>(hish::UmlDiskBytes / (1024 * 1024)));
+        } else {
+            // The seed is missing (older build or a broken resource). A disk
+            // materialized by an earlier run still boots through the direct
+            // image path; the worker requires a seed descriptor otherwise.
+            struct stat disk {};
+            if (stat(disk_path.c_str(), &disk) == 0 && S_ISREG(disk.st_mode) && disk.st_size > 0 &&
+                disk.st_size % 512 == 0) {
+                resolved_image = disk_path;
+                OH_LOG_INFO(LOG_APP, "using the existing UML disk without a seed");
+            } else {
+                OH_LOG_ERROR(LOG_APP, "no UML seed and no materialized disk");
+                uml_running = false;
+                return false;
+            }
+        }
     }
 
     const int share_fds[HISH_UML_SHARE_SLOTS] = {
@@ -448,26 +486,12 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     inputs.report_fd = result_pair[0];
     inputs.cache_dir = cache_dir;
     inputs.management_dir = management_dir;
-    const std::string built_in_disk = disk_name;
-    std::string resolved_image = image_path;
-    if (resolved_image.empty() && seed_fd < 0) {
-        // The seed has been dropped from a later build. A disk expanded by an
-        // earlier run is still a complete image and boots through the direct
-        // path.
-        const auto existing = files_dir + "/vm/uml/" + built_in_disk;
-        struct stat disk{};
-        if (stat(existing.c_str(), &disk) == 0 && S_ISREG(disk.st_mode) && disk.st_size > 0 &&
-            disk.st_size % 512 == 0) {
-            resolved_image = existing;
-            OH_LOG_INFO(LOG_APP, "using the existing UML disk without a seed");
-        }
-    }
     inputs.disk_path = resolved_image;
-    inputs.disk_directory = files_dir + "/vm/uml";
+    inputs.disk_directory = disk_dir;
     inputs.disk_name = resolved_image.empty() ? built_in_disk : "";
     inputs.disk_seed_fd = seed_fd;
     inputs.disk_seed_length = seed_fd >= 0 ? fd_size(seed_fd) : 0ULL;
-    inputs.disk_size = kUmlDiskBytes;
+    inputs.disk_size = hish::UmlDiskBytes;
     inputs.share_fds[0] = share_fds[0];
     inputs.share_fds[1] = share_fds[1];
     inputs.shared_folder_readonly = shared_readonly;

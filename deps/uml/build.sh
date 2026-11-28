@@ -29,7 +29,7 @@
 #   <UML_OHOS_WS>/.build/hish/kernel/                 vmlinux, vmlinux.contract      (outputs)
 #   <UML_OHOS_WS>/.build/hish/worker/                 gadget worker                  (output)
 #   <UML_OHOS_WS>/.build/hish/worker-jit/             AArch64 JIT worker             (output)
-#   <UML_OHOS_WS>/.build/hish/disk/                   seed disk                      (output)
+#   <UML_OHOS_WS>/.build/hish/disk/                   seed image and extent container (outputs)
 #
 # The Linux source replay of uml-ohos fetches the kernel history itself. On a
 # build machine where that is slow, pre-seed <UML_OHOS_WS>/.build/kernel/mainline-6.18/cache
@@ -199,7 +199,7 @@ build_worker() {
 build_worker "$work/worker" gadget
 build_worker "$work/worker-jit" jit -DUML_OHOS_A64_JIT=ON
 
-echo "== build: seed disk =="
+echo "== build: seed disk and extent container =="
 rm -rf -- "$work/disk"
 bash "$uml_dir/guest/build-seed-disk.sh" "$uml_ws" "$inputs/$alpine" "$work/disk" "$inputs"
 

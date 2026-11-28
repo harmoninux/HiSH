@@ -54,11 +54,13 @@ void starts_from_the_worker_defaults()
     expect(session.enable_vsock == 0 && session.enable_network == 0, "devices stay off unless requested");
     expect(session.initramfs_fd == -1 && session.initramfs_offset == 0 && session.initramfs_length == 0,
         "no initramfs selects a direct root boot");
-    expect(session.guest_arg_count == 4, "the direct root boot passes four guest arguments");
+    expect(session.guest_arg_count == 5, "the direct root boot passes five guest arguments");
     expect(std::strcmp(session.guest_args[0], "root=/dev/ubda1") == 0, "root device");
     expect(std::strcmp(session.guest_args[1], "rw") == 0, "writable root");
     expect(std::strcmp(session.guest_args[2], "rootfstype=ext4") == 0, "root filesystem type");
     expect(std::strcmp(session.guest_args[3], "init=/init") == 0, "default guest init");
+    expect(std::strcmp(session.guest_args[4], "rootflags=noinit_itable") == 0,
+        "the root mount defers inode table initialization");
     expect(session.host_forward_count == 0 && session.host_forwards[0][0] == '\0',
         "no host forwards by default");
     expect(session.guest_memory_bytes == 512ULL * kMib, "memory defaults to the 512 MiB window");
@@ -123,7 +125,7 @@ void passes_the_read_only_hint_only_when_requested()
         auto inputs = minimal_inputs();
         UmlLaunchRequest request;
         expect(request.Build(inputs) == 0, "request builds without the hint");
-        expect(request.get()->session.guest_arg_count == 4,
+        expect(request.get()->session.guest_arg_count == 5,
             "a writable shared folder adds no guest argument");
     }
     {
@@ -132,8 +134,8 @@ void passes_the_read_only_hint_only_when_requested()
         UmlLaunchRequest request;
         expect(request.Build(inputs) == 0, "request builds with the hint");
         const auto &session = request.get()->session;
-        expect(session.guest_arg_count == 5, "the read-only hint is one more guest argument");
-        expect(std::strcmp(session.guest_args[4], "hish_shared_ro=1") == 0,
+        expect(session.guest_arg_count == 6, "the read-only hint is one more guest argument");
+        expect(std::strcmp(session.guest_args[5], "hish_shared_ro=1") == 0,
             "guest argument is hish_shared_ro=1");
     }
 }

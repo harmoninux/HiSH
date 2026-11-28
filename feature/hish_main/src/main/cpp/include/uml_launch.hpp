@@ -129,6 +129,11 @@ public:
         guest_args_.push_back("rw");
         guest_args_.push_back("rootfstype=ext4");
         guest_args_.push_back("init=" + inputs.init);
+        // The pre-grown seed leaves inode tables uninitialized. Without this
+        // the ext4lazyinit thread zeroes about 2 GiB across the sparse disk on
+        // the first mount; the kernel still initializes a table when it
+        // allocates from that block group.
+        guest_args_.push_back("rootflags=noinit_itable");
         if (inputs.shared_folder_readonly)
             guest_args_.push_back("hish_shared_ro=1");
         guest_arg_ptrs_.reserve(guest_args_.size());

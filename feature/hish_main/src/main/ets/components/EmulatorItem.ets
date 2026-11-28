@@ -39,8 +39,8 @@ export default struct EmulatorItem {
       try {
         return fs.statSync(builtin).size
       } catch (e) {
-        // 内置盘在首次启动后生成，未生成时按种子盘大小显示
-        return 1024 * 1024 * 1024
+        // 内置盘在首次启动后生成，未生成时按目标大小显示
+        return 128 * 1024 * 1024 * 1024
       }
     }
     return readQcow2VirtualSize(this.emulator.rootFilesystem)

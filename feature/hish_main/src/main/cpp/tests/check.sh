@@ -44,6 +44,17 @@ echo "== uml checks: launch request and worker contract =="
 "$cxx" "${common[@]}" -I"$repo/deps/uml/abi" -o "$out/check_uml_launch" "$here/check_uml_launch.cpp"
 "$out/check_uml_launch" "$out"
 
+echo "== uml checks: built-in disk materialization =="
+seed_dir="$out/seed"
+mkdir -p "$seed_dir"
+truncate -s 64M "$seed_dir/seed.img"
+printf 'hish-disk-check-one' | dd of="$seed_dir/seed.img" bs=1 seek=1048576 conv=notrunc status=none
+printf 'hish-disk-check-two' | dd of="$seed_dir/seed.img" bs=1 seek=33554432 conv=notrunc status=none
+python3 "$repo/deps/uml/guest/seed-container.py" pack "$seed_dir/seed.img" "$seed_dir/seed.extents.gz" > /dev/null
+"$cxx" "${common[@]}" -I"$cpp/include" -o "$out/check_uml_disk" \
+    "$here/check_uml_disk.cpp" "$cpp/uml_disk.cpp" -lz
+"$out/check_uml_disk" "$seed_dir/seed.extents.gz" "$seed_dir/seed.img" 67108864 "$seed_dir/work"
+
 if [[ $uml_ws != none ]]; then
     echo "== uml checks: ABI mirror against $uml_ws =="
     "$cxx" "${common[@]}" -I"$repo/deps/uml/abi" -I"$uml_ws/runtime/session" \
