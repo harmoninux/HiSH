@@ -1,6 +1,6 @@
 import { cpuOptions, getCpuCount, getMemSize, memOptions } from "../lib/systemProfile"
 import napi from 'libhish_main.so'
-import { Emulator, ImageFormat, RootFilesystem } from "../model/Emulator"
+import { defaultRootfs, Emulator, ImageFormat, RootFilesystem, UML_BUILTIN_IMAGE_ID } from "../model/Emulator"
 import { PortMappingEdit, PortMappingItem } from "./PortMappingEdit"
 import ReactiveGrid from "./ReactiveGrid"
 import { BlockTitle, SettingBlockStyle, SettingItem } from "./SettingsBase"
@@ -23,8 +23,6 @@ interface UmlCapabilitiesInfo {
   maxCpu: number
   maxMemoryMiB: number
 }
-
-const UML_BUILTIN_IMAGE_ID = 'uml-alpine-builtin'
 
 function defaultUmlCapabilities(): UmlCapabilitiesInfo {
   return { available: false, maxCpu: 1, maxMemoryMiB: 0 }
@@ -87,7 +85,7 @@ export default struct EditEmulatorContent {
     if (this.emulator.engine === 'uml') {
       const choices: ImageChoice[] = [{
         id: UML_BUILTIN_IMAGE_ID,
-        name: this.getResourceString('native_image_builtin') ?? 'Alpine Linux (built-in)',
+        name: this.getResourceString('native_image_builtin') ?? 'Alpine Linux (User mode)',
         path: '',
         format: 'raw',
         builtin: true
@@ -108,7 +106,9 @@ export default struct EditEmulatorContent {
       .map((it): ImageChoice => {
         const choice: ImageChoice = {
           id: it.id,
-          name: it.name,
+          name: it.id === defaultRootfs.id
+            ? (this.getResourceString('default_rootfs_image_name') ?? it.name)
+            : it.name,
           path: it.path,
           format: 'qcow2',
           builtin: false

@@ -33,6 +33,11 @@ const defaultRootfs: RootFilesystem = {
   format: 'qcow2'
 }
 
+// User mode 内置 Alpine 镜像由应用资源里的种子盘展开，不是普通镜像文件，
+// 因此用固定 id 在镜像管理里只读展示，不写入 rootFilesystems。
+const UML_BUILTIN_IMAGE_ID = 'uml-alpine-builtin'
+const UML_BUILTIN_DISK_SIZE = 128 * 1024 * 1024 * 1024
+
 const defaultEmulator: Emulator = {
   id: 'rootfs_aarch64',
   name: '默认模拟器',
@@ -62,5 +67,6 @@ const defaultUmlEmulator: Emulator = {
 }
 
 export {
-  Emulator, PortMapping, RootFilesystem, ImageFormat, defaultEmulator, defaultUmlEmulator, defaultRootfs
+  Emulator, PortMapping, RootFilesystem, ImageFormat, defaultEmulator, defaultUmlEmulator, defaultRootfs,
+  UML_BUILTIN_IMAGE_ID, UML_BUILTIN_DISK_SIZE
 }

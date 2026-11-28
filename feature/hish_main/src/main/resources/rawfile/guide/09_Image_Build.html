@@ -53,7 +53,7 @@
 <body>
 <div class="markdown-body">
     <h1>镜像制作</h1>
-    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像使用镜像自身的大小。本指南说明 User mode 镜像规范，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
+    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像使用镜像自身的大小。本指南说明 User mode 镜像标准，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
 
     <h2>新旧镜像的区别</h2>
     <table>
@@ -65,16 +65,31 @@
         <tr><td>终端</td><td>串口终端</td><td>hvc0 终端</td></tr>
     </table>
 
-    <h2>User mode 镜像规范</h2>
+    <h2>User mode 镜像标准</h2>
+    <p>HiSH 对 User mode 引擎使用的镜像定义以下标准。导入时按此标准校验，不符合标准的镜像不能用于 User mode 引擎。</p>
+
+    <h3>磁盘与文件系统</h3>
     <ul>
         <li>文件：raw 磁盘镜像，扩展名 <code>.img</code>，大小按 512 字节对齐，建议 1–8 GiB。</li>
-        <li>分区：GPT，唯一一个 Linux 文件系统分区，起始 LBA 2048。</li>
+        <li>分区表：GPT，唯一一个 Linux 文件系统分区，起始 LBA 2048；分区结束位置位于 GPT 可用范围内，磁盘末尾保留备份 GPT。</li>
         <li>文件系统：ext4。</li>
+    </ul>
+
+    <h3>系统与启动入口</h3>
+    <ul>
         <li>架构：aarch64 用户空间。</li>
         <li>启动入口：<code>/init</code>，权限 0755，作为 PID 1 运行。</li>
-        <li>不支持：qcow2、多分区、LVM、btrfs、x86 根文件系统。</li>
     </ul>
-    <p>启动时 HiSH 将镜像作为 <code>ubd0d=</code> 挂到 <code>/dev/ubda</code>，内核以读写方式把 <code>/dev/ubda1</code> 挂为根，直接执行 <code>/init</code>。不经过 initramfs。</p>
+    <p>启动时 HiSH 将镜像作为 <code>ubd0d=</code> 挂到 <code>/dev/ubda</code>，内核以读写方式把 <code>/dev/ubda1</code> 挂为根，直接执行 <code>/init</code>，不经过 initramfs。</p>
+
+    <h3>校验规则</h3>
+    <ul>
+        <li>检查 GPT 签名、分区表项数量、分区类型和起始 LBA。</li>
+        <li>检查分区内的 ext4 超级块。</li>
+        <li>不支持 qcow2、多分区、LVM、btrfs、x86 根文件系统。</li>
+        <li>只导入未压缩的 <code>.img</code>，传输时可以用 gzip 压缩，导入前先解压。</li>
+    </ul>
+    <p>镜像导入后复制到应用目录；创建模拟器时再复制一份，作为该模拟器的可写磁盘。</p>
 
     <h3>guest init 契约</h3>
     <p>该脚本是内核启动的第一个进程，负责 HiSH 与 guest 之间的公共初始化：</p>
@@ -89,6 +104,9 @@
         <li>启动交互 shell，或 <code>exec /sbin/init</code> 交给发行版 init。</li>
     </ol>
     <p>高级设置里的 init 默认是 <code>/init</code>，可以改成镜像内的其他绝对路径。</p>
+
+    <h3>内置镜像</h3>
+    <p>User mode 内置 Alpine 遵循同一标准：128 GiB 稀疏 raw 镜像，GPT 单分区，ext4 文件系统，<code>/init</code> 作为 PID 1。它由应用资源中的种子盘在首次启动时展开为每模拟器独立的磁盘，在镜像管理中只读显示，不能删除、重命名或导出。</p>
 
     <h2>制作 Ubuntu Base 镜像</h2>
     <p>以下命令在 x86_64 Linux 主机上执行，生成 aarch64 镜像。以 Ubuntu Base 24.04 arm64 为例，实际文件名以 Ubuntu 发布页为准。</p>
@@ -182,10 +200,6 @@ sudo e2fsck -f "$LOOP"p1
 sudo losetup -d "$LOOP"</code></pre>
 
     <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 User mode 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode 引擎和该镜像。</p>
-
-    <blockquote>
-        <p class="note">当前只导入未压缩的 <code>.img</code>。传输时可以用 gzip 压缩，导入前先解压。镜像会被复制到应用目录，创建模拟器时再复制一份作为该模拟器的可写磁盘。</p>
-    </blockquote>
 
     <h2>验证与排查</h2>
     <ul>

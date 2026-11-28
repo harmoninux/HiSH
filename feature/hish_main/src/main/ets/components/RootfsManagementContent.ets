@@ -1,7 +1,13 @@
 import preference from '@ohos.data.preferences';
 import appOption from "../model/appOption"
 import { picker } from '@kit.CoreFileKit';
-import { defaultRootfs, ImageFormat, RootFilesystem } from "../model/Emulator"
+import {
+  defaultRootfs,
+  ImageFormat,
+  RootFilesystem,
+  UML_BUILTIN_DISK_SIZE,
+  UML_BUILTIN_IMAGE_ID
+} from "../model/Emulator"
 import { RepeatGrid } from "../components/RepeatGrid"
 import { common } from "@kit.AbilityKit";
 import { CustomContentDialog, LoadingDialog } from "@kit.ArkUI";
@@ -19,6 +25,10 @@ interface RootfsItem {
   format: ImageFormat
   fileSize: string
   virtualSize: string
+  // 内置种子盘没有镜像文件，只读展示，不写回 rootFilesystems
+  builtin?: boolean
+  // QEMU 默认镜像按引擎命名区分
+  qemuDefault?: boolean
 }
 
 interface DetailInfo {
@@ -45,6 +55,7 @@ export default struct RootfsManagementContent {
   @Prop toolBar: boolean = true
   @State detailInfo?: DetailInfo = undefined
   @State nativeDetail?: NativeImageInspection = undefined
+  @State builtinDetail: boolean = false
   filesDir: string = this.getUIContext().getHostContext()!!.getApplicationContext().filesDir
   actionAfterNameInput: () => Promise<void> = (): Promise<void> => this.createNewRootfs()
   rootfsNameController = new CustomDialogController({
@@ -188,7 +199,11 @@ export default struct RootfsManagementContent {
           this.buildDetailRow($r('app.string.virtual_size'), this.formatSize(this.nativeDetail.virtualSize))
           Divider().color($r('sys.color.ohos_id_color_list_separator'))
 
-          this.buildDetailRow($r('app.string.disk_size'), this.formatSize(this.nativeDetail.size))
+          if (this.builtinDetail) {
+            this.buildDetailRow($r('app.string.label_image_source'), $r('app.string.value_builtin_image_source'))
+          } else {
+            this.buildDetailRow($r('app.string.disk_size'), this.formatSize(this.nativeDetail.size))
+          }
           Divider().color($r('sys.color.ohos_id_color_list_separator'))
 
           this.buildDetailRow($r('app.string.label_native_partition'), $r('app.string.value_native_partition_layout'))
@@ -299,7 +314,7 @@ export default struct RootfsManagementContent {
   }
 
   private editRootfsName(item: RootFilesystem) {
-    if (item.id === defaultRootfs.id) {
+    if (item.id === defaultRootfs.id || item.id === UML_BUILTIN_IMAGE_ID) {
       this.promptAction.showToast({
         message: $r('app.string.msg_default_rootfs_edit'),
         duration: 3000
@@ -312,7 +327,7 @@ export default struct RootfsManagementContent {
   }
 
   deleteRootFilesystem(item: RootFilesystem) {
-    if (item.id === defaultRootfs.id) {
+    if (item.id === defaultRootfs.id || item.id === UML_BUILTIN_IMAGE_ID) {
       this.promptAction.showToast({
         message: $r('app.string.msg_default_rootfs_delete'),
         duration: 3000
@@ -356,6 +371,14 @@ export default struct RootfsManagementContent {
 
   async exportRootFilesystem(item: RootFilesystem) {
 
+    if (item.id === UML_BUILTIN_IMAGE_ID) {
+      this.promptAction.showToast({
+        message: $r('app.string.msg_builtin_image_export'),
+        duration: 3000
+      });
+      return
+    }
+
     let context = this.getUIContext().getHostContext() as common.UIAbilityContext;
 
     const format = item.format ?? inferImageFormat(item.path) ?? 'qcow2'
@@ -384,6 +407,21 @@ export default struct RootfsManagementContent {
    * 显示磁盘信息
    */
   private async showDiskInfo(item: RootFilesystem): Promise<void> {
+    if (item.id === UML_BUILTIN_IMAGE_ID) {
+      this.detailInfo = undefined
+      this.builtinDetail = true
+      this.nativeDetail = {
+        format: 'raw',
+        valid: true,
+        size: 0,
+        virtualSize: UML_BUILTIN_DISK_SIZE,
+        partitionStart: 2048 * 512,
+        filesystem: 'ext4'
+      }
+      this.detailDialogController.open()
+      return
+    }
+    this.builtinDetail = false
     const format = item.format ?? inferImageFormat(item.path) ?? 'qcow2'
     if (format === 'raw') {
       this.detailInfo = undefined
@@ -556,6 +594,21 @@ export default struct RootfsManagementContent {
     this.rootfsItems.splice(0, this.rootfsItems.length)
 
     setTimeout(() => {
+      // UML 内置 Alpine 由种子盘展开，和 QEMU 默认镜像一样在列表首位展示
+      if (napi.isUmlAvailable()) {
+        this.rootfsItems.push({
+          model: {
+            id: UML_BUILTIN_IMAGE_ID,
+            name: '',
+            path: '',
+            format: 'raw'
+          },
+          format: 'raw',
+          fileSize: '-',
+          virtualSize: (UML_BUILTIN_DISK_SIZE / (1024 * 1024 * 1024)).toFixed(1) + ' GB',
+          builtin: true
+        })
+      }
       for (let i = 0; i < this.roots.length; i++) {
         const it = this.roots[i]
         const path = it.path
@@ -569,7 +622,13 @@ export default struct RootfsManagementContent {
         } else {
           virtualSizeString = (virtualSize / (1024 * 1024 * 1024)).toFixed(1) + ' GB'
         }
-        this.rootfsItems.push({ model: it, format, fileSize: sizeString, virtualSize: virtualSizeString })
+        this.rootfsItems.push({
+          model: it,
+          format,
+          fileSize: sizeString,
+          virtualSize: virtualSizeString,
+          qemuDefault: it.id === defaultRootfs.id
+        })
       }
     }, 20)
   }
@@ -591,7 +650,11 @@ struct RootFilesystemItem {
   build() {
     Column() {
       Row() {
-        Text(this.value.model.name)
+        Text(this.value.builtin
+          ? $r('app.string.native_image_builtin')
+          : this.value.qemuDefault
+            ? $r('app.string.default_rootfs_image_name')
+            : this.value.model.name)
           .fontSize($r('sys.float.Body_L'))
           .fontColor($r('sys.color.font_primary'))
           .ellipsisMode(EllipsisMode.END)

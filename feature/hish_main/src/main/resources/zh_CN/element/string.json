@@ -1770,7 +1770,11 @@
     },
     {
       "name": "native_image_builtin",
-      "value": "Alpine Linux（内置）"
+      "value": "Alpine Linux（User mode）"
+    },
+    {
+      "name": "default_rootfs_image_name",
+      "value": "Alpine Linux（QEMU）"
     },
     {
       "name": "err_need_image",
@@ -1806,7 +1810,7 @@
     },
     {
       "name": "label_native_spec",
-      "value": "镜像规范"
+      "value": "镜像标准"
     },
     {
       "name": "value_native_partition_layout",
@@ -1814,11 +1818,11 @@
     },
     {
       "name": "value_native_spec_ok",
-      "value": "符合 User mode 镜像规范"
+      "value": "符合 User mode 镜像标准"
     },
     {
       "name": "value_native_spec_invalid",
-      "value": "不是有效的 User mode 镜像"
+      "value": "不符合 User mode 镜像标准"
     },
     {
       "name": "msg_native_image_invalid",
@@ -1839,6 +1843,18 @@
     {
       "name": "msg_native_builtin_disk_missing",
       "value": "请先启动一次模拟器，再导出内置磁盘。"
+    },
+    {
+      "name": "msg_builtin_image_export",
+      "value": "内置镜像不支持导出"
+    },
+    {
+      "name": "label_image_source",
+      "value": "镜像来源"
+    },
+    {
+      "name": "value_builtin_image_source",
+      "value": "内置种子盘"
     },
     {
       "name": "guide_image_build_title",
