@@ -20,12 +20,14 @@ export class SettingBlockStyle implements AttributeModifier<ColumnAttribute> {
 @Component
 export struct ItemTitle {
   @Prop title: string | Resource
-  @Prop subTitle: string | Resource
+  @Prop subTitle: string | Resource = ''
 
   build() {
     Column() {
       Text(this.title).fontSize($r('sys.float.Body_L')).fontColor($r('sys.color.font_primary'))
-      Text(this.subTitle).fontSize($r('sys.float.Body_M')).fontColor($r('sys.color.font_tertiary'))
+      if (this.subTitle !== '') {
+        Text(this.subTitle).fontSize($r('sys.float.Body_M')).fontColor($r('sys.color.font_tertiary'))
+      }
     }
     .flexGrow(1)
     .alignItems(HorizontalAlign.Start)
@@ -35,7 +37,7 @@ export struct ItemTitle {
 @Component
 export struct SettingItem {
   @Prop title: string | Resource
-  @Prop subTitle: string | Resource
+  @Prop subTitle: string | Resource = ''
   @Prop icon: Resource | undefined
   @BuilderParam content?: () => void
 

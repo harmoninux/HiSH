@@ -13,6 +13,7 @@ import UserGuide from "../components/UserGuide";
 import { webview } from "@kit.ArkWeb";
 import VmStatusBar from '../components/VmStatusBar';
 import { ImmersiveButtonModifier, ImmersivePrimaryButtonModifier } from '../lib/immersiveButton';
+import napi from 'libhish_main.so';
 
 @Component
 struct PcIndex {
@@ -223,23 +224,40 @@ struct PcIndex {
         .width('100%')
         .fontColor($r('sys.color.interactive_active'))
         .attributeModifier(this.immersivePrimaryButton)
-        .onClick(() => {
-          const id = util.generateRandomUUID()
-          const emulatorToEdit: Emulator = {
-            id,
-            name: '',
-            init: '/init',
-            cpu: 1,
-            memory: 512,
-            portMapping: [],
-            rootVda: '/dev/sda',
-            rootFilesystem: '',
-            sharedFolderReadonly: false,
-            engine: 'qemu'
-          }
-          this.openEditEmulatorDialog(emulatorToEdit, true)
-        })
+        .bindMenu(this.addEmulatorMenu())
     }
+  }
+
+  private addEmulatorMenu(): MenuElement[] {
+    const choices: MenuElement[] = []
+    if (napi.isUmlAvailable()) {
+      choices.push({
+        value: $r('app.string.engine_native_label'),
+        action: () => this.createEmulator('uml')
+      })
+    }
+    choices.push({
+      value: $r('app.string.engine_qemu_legacy_label'),
+      action: () => this.createEmulator('qemu')
+    })
+    return choices
+  }
+
+  private createEmulator(engine: string) {
+    const id = util.generateRandomUUID()
+    const emulatorToEdit: Emulator = {
+      id,
+      name: '',
+      init: '/init',
+      cpu: 1,
+      memory: 512,
+      portMapping: [],
+      rootVda: engine === 'uml' ? '' : '/dev/sda',
+      rootFilesystem: '',
+      sharedFolderReadonly: false,
+      engine
+    }
+    this.openEditEmulatorDialog(emulatorToEdit, true)
   }
 
   private openEditEmulatorDialog(item: Emulator, edit: boolean) {

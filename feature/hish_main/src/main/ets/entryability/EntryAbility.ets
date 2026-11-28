@@ -6,9 +6,9 @@ import preference from '@ohos.data.preferences';
 import fs from '@ohos.file.fs';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import napi from 'libhish_main.so';
-import appOption, { CursorShape, UserFont } from '../model/appOption'
+import appOption, { CursorShape, UserFont, savePreference } from '../model/appOption'
 import { startVm } from '../lib/startVm';
-import { defaultEmulator, defaultRootfs, Emulator, RootFilesystem } from '../model/Emulator';
+import { defaultEmulator, defaultUmlEmulator, defaultRootfs, Emulator, RootFilesystem } from '../model/Emulator';
 import { util } from '@kit.ArkTS';
 import { fileUri, picker } from '@kit.CoreFileKit';
 import { backgroundRunningManager } from '../lib/backgroundRunningManager';
@@ -43,6 +43,8 @@ function getFreeVncPort(min: number, max: number): number | undefined {
 }
 
 export default class EntryAbility extends UIAbility {
+  private showUmlEngineNotice = false
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
@@ -92,6 +94,7 @@ export default class EntryAbility extends UIAbility {
       this.promptRootVdaMessage(uiContext)
       this.promptPortUsedMessage(uiContext, result.portsSkipped)
       this.promptVmStartFailedMessage(uiContext, result.vmStarted)
+      this.promptUmlEngineNotice(uiContext)
       this.startRunInBackground(uiContext)
     });
   }
@@ -201,6 +204,12 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate(appOption.appTempDir, appTempDir)
     AppStorage.setOrCreate(appOption.appFilesDir, appFilesDir)
 
+    // 上次安装留下的资源文件用于区分全新安装与升级安装；此时本次的资源
+    // 尚未解压（extractKernelAndRootFilesystem 在 loadPreferences 之后）。
+    const previousInstall =
+      fs.accessSync(appFilesDir + '/vm/kernel_aarch64', fs.AccessModeType.EXIST) ||
+      fs.accessSync(appFilesDir + '/roots/rootfs_aarch64.qcow2', fs.AccessModeType.EXIST)
+
     defaultRootfs.path = defaultRootfs.path.startsWith('/')
       ? defaultRootfs.path
       : appFilesDir + '/' + defaultRootfs.path
@@ -209,6 +218,13 @@ export default class EntryAbility extends UIAbility {
       : appFilesDir + '/' + defaultEmulator.rootFilesystem
 
     const appPref: preference.Preferences = await preference.getPreferences(appContext, appOption.preferenceName);
+
+    const umlEngineNoticeShown = await appPref.get(appOption.umlEngineNoticeShown, false) as boolean
+    // 加载 worker 只用于为全新安装选择初始引擎或判断是否提示升级用户；
+    // 已提示过的升级安装不需要加载。
+    const umlAvailable = !previousInstall || !umlEngineNoticeShown ? napi.isUmlAvailable() : false
+    // 全新安装的初始模拟器使用 User mode 引擎；升级安装保留原有默认模拟器。
+    const initialEmulator = previousInstall || !umlAvailable ? defaultEmulator : defaultUmlEmulator
 
     const temporaryStart = await this.getAndClearTemporaryStartEmulator(appPref)
     if (temporaryStart) {
@@ -252,10 +268,10 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate(appOption.vncPort, vncPort);
 
     const defaultStart = await appPref.get(appOption.defaultStartEmulator, undefined) as (string | undefined)
-    AppStorage.setOrCreate(appOption.defaultStartEmulator, defaultStart || defaultEmulator.id)
+    AppStorage.setOrCreate(appOption.defaultStartEmulator, defaultStart || initialEmulator.id)
 
     const emulators =
-      JSON.parse(await appPref.get(appOption.emulators, JSON.stringify([defaultEmulator])) as string) as Emulator[]
+      JSON.parse(await appPref.get(appOption.emulators, JSON.stringify([initialEmulator])) as string) as Emulator[]
     // 旧版本持久化数据没有 engine 字段，缺省补 'qemu'
     emulators.forEach((it: Emulator) => {
       if (it.engine === undefined || it.engine === '') {
@@ -263,6 +279,17 @@ export default class EntryAbility extends UIAbility {
       }
     })
     AppStorage.setOrCreate(appOption.emulators, emulators)
+    // 存量用户升级后首次启动提示一次；全新安装已默认使用 User mode 引擎，
+    // 同样标记为已提示，避免第二次启动被当成升级安装。全新安装的初始
+    // 模拟器写入持久化，否则第二次启动会按升级安装切回 QEMU。升级用户
+    // 的标记在对话框确认后写入，避免提示未显示就被消耗。
+    this.showUmlEngineNotice = previousInstall && umlAvailable && !umlEngineNoticeShown
+    if (!previousInstall) {
+      await appPref.put(appOption.emulators, JSON.stringify(emulators))
+      await appPref.put(appOption.defaultStartEmulator, initialEmulator.id)
+      await appPref.put(appOption.umlEngineNoticeShown, true)
+      await appPref.flush()
+    }
     const rootFilesystems =
       JSON.parse(await appPref.get(appOption.rootFilesystems,
         JSON.stringify([defaultRootfs])) as string) as RootFilesystem[]
@@ -470,6 +497,30 @@ export default class EntryAbility extends UIAbility {
       } catch (e) {
         hilog.error(DOMAIN, 'testTag', 'showToast error: %{public}s', JSON.stringify(e));
       }
+    }
+  }
+
+  private promptUmlEngineNotice(uiContext: UIContext) {
+    if (!this.showUmlEngineNotice) {
+      return
+    }
+    this.showUmlEngineNotice = false
+    try {
+      const promptAction: PromptAction = uiContext.getPromptAction();
+      promptAction.showDialog({
+        title: $r('app.string.uml_engine_notice_title'),
+        message: $r('app.string.uml_engine_notice_message'),
+        buttons: [
+          { text: $r('app.string.btn_got_it'), color: '#007DFF' }
+        ]
+      }).then(() => {
+        savePreference(appOption.umlEngineNoticeShown, true, uiContext)
+      })
+        .catch((err: Error) => {
+          hilog.error(DOMAIN, 'testTag', 'showDialog error: %{public}s', JSON.stringify(err));
+        })
+    } catch (e) {
+      hilog.error(DOMAIN, 'testTag', 'showDialog error: %{public}s', JSON.stringify(e));
     }
   }
 

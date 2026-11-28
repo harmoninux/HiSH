@@ -2,7 +2,7 @@ import { util } from '@kit.ArkTS';
 import { Emulator } from '../model/Emulator';
 import EditEmulatorContent from './EditEmulatorContent';
 import EmulatorListGrid from './EmulatorListGrid';
-import { CustomContentDialog, SelectDialog } from '@kit.ArkUI';
+import { CustomContentDialog } from '@kit.ArkUI';
 import { BackButton } from './BackButton';
 import { ImmersiveButtonModifier } from '../lib/immersiveButton';
 import napi from 'libhish_main.so';
@@ -15,40 +15,23 @@ class MenuOption {
 @Component
 export default struct EmulatorManagementContent {
   immersiveButton: ImmersiveButtonModifier = new ImmersiveButtonModifier()
-  private engineChoices: SheetInfo[] = this.buildEngineChoices()
-  private engineDialogController: CustomDialogController = new CustomDialogController({
-    builder: SelectDialog({
-      title: $r('app.string.engine_select_title'),
-      content: napi.isUmlAvailable()
-        ? $r('app.string.engine_select_content')
-        : $r('app.string.engine_select_content_qemu_only'),
-      selectedIndex: 0,
-      confirm: {
-        value: $r('app.string.setting_generic_cancel'),
-        action: () => {
-        }
-      },
-      radioContent: this.engineChoices
-    })
-  })
 
-  private buildEngineChoices(): SheetInfo[] {
-    const choices: SheetInfo[] = []
+  private buildEngineMenu(): MenuElement[] {
+    const choices: MenuElement[] = []
     if (napi.isUmlAvailable()) {
       choices.push({
-        title: $r('app.string.engine_native_label'),
+        value: $r('app.string.engine_native_label'),
         action: () => this.createEmulator('uml')
       })
     }
     choices.push({
-      title: $r('app.string.engine_qemu_label'),
+      value: $r('app.string.engine_qemu_legacy_label'),
       action: () => this.createEmulator('qemu')
     })
     return choices
   }
 
   private createEmulator(engine: string): void {
-    this.engineDialogController.close()
     const id = util.generateRandomUUID()
     this.getUIContext().getRouter().pushUrl({
       url: 'pages/EditEmulator',
@@ -69,9 +52,7 @@ export default struct EmulatorManagementContent {
 
         Button($r('app.string.btn_add'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .attributeModifier(this.immersiveButton)
-          .onClick(() => {
-            this.engineDialogController.open()
-          })
+          .bindMenu(this.buildEngineMenu())
 
         SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
           .fontSize(24)

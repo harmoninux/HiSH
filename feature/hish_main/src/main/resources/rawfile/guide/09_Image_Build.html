@@ -53,14 +53,14 @@
 <body>
 <div class="markdown-body">
     <h1>镜像制作</h1>
-    <p>User mode（新版）引擎使用 raw 磁盘镜像，QEMU（旧版）引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像使用镜像自身的大小。本指南说明 User mode 镜像规范，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
+    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像使用镜像自身的大小。本指南说明 User mode 镜像规范，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
 
     <h2>新旧镜像的区别</h2>
     <table>
-        <tr><th>项目</th><th>旧版镜像（QEMU）</th><th>新版镜像（User mode）</th></tr>
+        <tr><th>项目</th><th>QEMU 镜像</th><th>User mode 镜像</th></tr>
         <tr><td>文件格式</td><td>qcow2</td><td>raw，扩展名 <code>.img</code></td></tr>
         <tr><td>包含内容</td><td>根文件系统，内核单独提供</td><td>完整 GPT 磁盘，根文件系统位于唯一 ext4 分区</td></tr>
-        <tr><td>可用引擎</td><td>QEMU（旧版）</td><td>User mode（新版）</td></tr>
+        <tr><td>可用引擎</td><td>QEMU</td><td>User mode</td></tr>
         <tr><td>快照/优化</td><td>支持</td><td>不支持</td></tr>
         <tr><td>终端</td><td>串口终端</td><td>hvc0 终端</td></tr>
     </table>
@@ -181,7 +181,7 @@ sudo umount /mnt/hish-root
 sudo e2fsck -f "$LOOP"p1
 sudo losetup -d "$LOOP"</code></pre>
 
-    <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 User mode v1 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode（新版）引擎和该镜像。</p>
+    <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 User mode v1 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode 引擎和该镜像。</p>
 
     <blockquote>
         <p class="note">v1 只导入未压缩的 <code>.img</code>。传输时可以用 gzip 压缩，导入前先解压。镜像会被复制到应用目录，创建模拟器时再复制一份作为该模拟器的可写磁盘。</p>

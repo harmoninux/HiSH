@@ -1742,23 +1742,23 @@
     },
     {
       "name": "engine_qemu_label",
+      "value": "QEMU"
+    },
+    {
+      "name": "engine_qemu_legacy_label",
       "value": "QEMU（旧版）"
     },
     {
       "name": "engine_native_label",
-      "value": "User mode（新版）"
+      "value": "User mode"
     },
     {
-      "name": "engine_select_title",
-      "value": "选择引擎"
+      "name": "uml_engine_notice_title",
+      "value": "User mode 引擎已上线"
     },
     {
-      "name": "engine_select_content",
-      "value": "创建后不可更改。User mode 使用新版 .img 镜像，仅提供终端；QEMU 使用 qcow2 镜像。"
-    },
-    {
-      "name": "engine_select_content_qemu_only",
-      "value": "当前安装包仅提供 QEMU 引擎。"
+      "name": "uml_engine_notice_message",
+      "value": "HiSH 新增 User mode 引擎，内核性能明显提升。推荐创建新模拟器并选择 User mode 进行体验。"
     },
     {
       "name": "setting_engine_locked",
@@ -1766,7 +1766,7 @@
     },
     {
       "name": "setting_native_image_desc",
-      "value": "内置 Alpine 或导入的 User mode .img 镜像"
+      "value": "内置或导入的 .img 镜像"
     },
     {
       "name": "native_image_builtin",
@@ -1786,11 +1786,11 @@
     },
     {
       "name": "image_type_qemu",
-      "value": "旧版 · QEMU"
+      "value": "QEMU"
     },
     {
       "name": "image_type_native",
-      "value": "新版 · User mode"
+      "value": "User mode"
     },
     {
       "name": "label_image_type",

@@ -1746,23 +1746,23 @@
     },
     {
       "name": "engine_qemu_label",
+      "value": "QEMU"
+    },
+    {
+      "name": "engine_qemu_legacy_label",
       "value": "QEMU (Legacy)"
     },
     {
       "name": "engine_native_label",
-      "value": "User mode (New)"
+      "value": "User mode"
     },
     {
-      "name": "engine_select_title",
-      "value": "Select Engine"
+      "name": "uml_engine_notice_title",
+      "value": "User mode engine available"
     },
     {
-      "name": "engine_select_content",
-      "value": "The engine cannot be changed after creation. User mode uses the new .img format and provides a terminal only; QEMU uses qcow2 images."
-    },
-    {
-      "name": "engine_select_content_qemu_only",
-      "value": "This build provides the QEMU engine only."
+      "name": "uml_engine_notice_message",
+      "value": "HiSH now includes the User mode engine, which significantly improves kernel performance. Create a new emulator and select User mode to try it."
     },
     {
       "name": "setting_engine_locked",
@@ -1770,7 +1770,7 @@
     },
     {
       "name": "setting_native_image_desc",
-      "value": "Built-in Alpine or an imported User mode .img image"
+      "value": "Built-in or imported .img image"
     },
     {
       "name": "native_image_builtin",
@@ -1790,11 +1790,11 @@
     },
     {
       "name": "image_type_qemu",
-      "value": "Legacy · QEMU"
+      "value": "QEMU"
     },
     {
       "name": "image_type_native",
-      "value": "New · User mode"
+      "value": "User mode"
     },
     {
       "name": "label_image_type",

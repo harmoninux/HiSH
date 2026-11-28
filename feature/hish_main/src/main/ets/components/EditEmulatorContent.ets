@@ -208,6 +208,13 @@ export default struct EditEmulatorContent {
   }
 
   @Builder
+  private imageNameSetting() {
+    Text(this.selectedImageName)
+      .fontSize($r('sys.float.Body_M'))
+      .fontColor($r('sys.color.font_secondary'))
+  }
+
+  @Builder
   private memorySetting() {
     Select(this.memOptions)
       .width(100)
@@ -253,7 +260,7 @@ export default struct EditEmulatorContent {
       Column() {
         SettingItem({
           title: $r('app.string.setting_engine'),
-          subTitle: $r('app.string.setting_engine_locked'),
+          subTitle: this.isCreate ? $r('app.string.setting_engine_locked') : '',
           content: () => {
             this.engineInfo()
           }
@@ -298,9 +305,7 @@ export default struct EditEmulatorContent {
             title: $r('app.string.setting_block_image'),
             subTitle: $r('app.string.setting_native_image_desc'),
             content: () => {
-              Text(this.selectedImageName)
-                .fontSize($r('sys.float.Body_M'))
-                .fontColor($r('sys.color.font_secondary'))
+              this.imageNameSetting()
             }
           })
         }

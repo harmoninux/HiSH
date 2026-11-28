@@ -51,6 +51,8 @@ class appOption {
   static temporaryStartEmulator = 'temporaryStartEmulator'
   static serialChannel = 'serialChannel'
   static lastResourceVersion = 'lastResourceVersion';
+  // User mode 引擎上线后向存量用户提示一次
+  static umlEngineNoticeShown = 'umlEngineNoticeShown';
   static runningInBackground = 'runningInBackground';
   static displayStatusBar = 'displayStatusBar';
   static showVirtKey = 'showVirtKey';
