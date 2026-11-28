@@ -182,7 +182,7 @@ export default struct RootfsManagementContent {
           this.buildDetailRow($r('app.string.label_file_format'), 'raw')
           Divider().color($r('sys.color.ohos_id_color_list_separator'))
 
-          this.buildDetailRow($r('app.string.label_image_type'), 'Native')
+          this.buildDetailRow($r('app.string.label_image_type'), 'User mode')
           Divider().color($r('sys.color.ohos_id_color_list_separator'))
 
           this.buildDetailRow($r('app.string.virtual_size'), this.formatSize(this.nativeDetail.virtualSize))

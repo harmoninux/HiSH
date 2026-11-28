@@ -1746,7 +1746,7 @@
     },
     {
       "name": "engine_native_label",
-      "value": "Native（新版）"
+      "value": "User mode（新版）"
     },
     {
       "name": "engine_select_title",
@@ -1754,7 +1754,7 @@
     },
     {
       "name": "engine_select_content",
-      "value": "创建后不可更改。Native 使用新版 .img 镜像，仅提供终端；QEMU 使用 qcow2 镜像。"
+      "value": "创建后不可更改。User mode 使用新版 .img 镜像，仅提供终端；QEMU 使用 qcow2 镜像。"
     },
     {
       "name": "engine_select_content_qemu_only",
@@ -1766,7 +1766,7 @@
     },
     {
       "name": "setting_native_image_desc",
-      "value": "内置 Alpine 或导入的 Native .img 镜像"
+      "value": "内置 Alpine 或导入的 User mode .img 镜像"
     },
     {
       "name": "native_image_builtin",
@@ -1778,7 +1778,7 @@
     },
     {
       "name": "setting_port_mapping_limit",
-      "value": "Native 引擎最多支持 16 条端口映射。"
+      "value": "User mode 引擎最多支持 16 条端口映射。"
     },
     {
       "name": "msg_port_mapping_limit",
@@ -1790,7 +1790,7 @@
     },
     {
       "name": "image_type_native",
-      "value": "新版 · Native"
+      "value": "新版 · User mode"
     },
     {
       "name": "label_image_type",
@@ -1814,15 +1814,15 @@
     },
     {
       "name": "value_native_spec_ok",
-      "value": "符合 Native v1 规范"
+      "value": "符合 User mode v1 规范"
     },
     {
       "name": "value_native_spec_invalid",
-      "value": "不是有效的 Native 镜像"
+      "value": "不是有效的 User mode 镜像"
     },
     {
       "name": "msg_native_image_invalid",
-      "value": "所选文件不是有效的 Native 镜像。"
+      "value": "所选文件不是有效的 User mode 镜像。"
     },
     {
       "name": "msg_native_image_type_unknown",
@@ -1834,7 +1834,7 @@
     },
     {
       "name": "msg_native_snapshot_unsupported",
-      "value": "Native 引擎不支持快照和镜像优化。"
+      "value": "User mode 引擎不支持快照和镜像优化。"
     },
     {
       "name": "msg_native_builtin_disk_missing",
@@ -1846,7 +1846,7 @@
     },
     {
       "name": "guide_image_build_desc",
-      "value": "制作 Ubuntu 等 Native 引擎镜像"
+      "value": "制作 Ubuntu 等 User mode 引擎镜像"
     }
   ]
 }

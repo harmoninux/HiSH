@@ -1750,7 +1750,7 @@
     },
     {
       "name": "engine_native_label",
-      "value": "Native (New)"
+      "value": "User mode (New)"
     },
     {
       "name": "engine_select_title",
@@ -1758,7 +1758,7 @@
     },
     {
       "name": "engine_select_content",
-      "value": "The engine cannot be changed after creation. Native uses the new .img format and provides a terminal only; QEMU uses qcow2 images."
+      "value": "The engine cannot be changed after creation. User mode uses the new .img format and provides a terminal only; QEMU uses qcow2 images."
     },
     {
       "name": "engine_select_content_qemu_only",
@@ -1770,7 +1770,7 @@
     },
     {
       "name": "setting_native_image_desc",
-      "value": "Built-in Alpine or an imported Native .img image"
+      "value": "Built-in Alpine or an imported User mode .img image"
     },
     {
       "name": "native_image_builtin",
@@ -1782,7 +1782,7 @@
     },
     {
       "name": "setting_port_mapping_limit",
-      "value": "The Native engine supports at most 16 port mappings."
+      "value": "The User mode engine supports at most 16 port mappings."
     },
     {
       "name": "msg_port_mapping_limit",
@@ -1794,7 +1794,7 @@
     },
     {
       "name": "image_type_native",
-      "value": "New · Native"
+      "value": "New · User mode"
     },
     {
       "name": "label_image_type",
@@ -1818,15 +1818,15 @@
     },
     {
       "name": "value_native_spec_ok",
-      "value": "Native image v1"
+      "value": "User mode image v1"
     },
     {
       "name": "value_native_spec_invalid",
-      "value": "Not a valid Native image"
+      "value": "Not a valid User mode image"
     },
     {
       "name": "msg_native_image_invalid",
-      "value": "The selected file is not a valid Native image."
+      "value": "The selected file is not a valid User mode image."
     },
     {
       "name": "msg_native_image_type_unknown",
@@ -1838,7 +1838,7 @@
     },
     {
       "name": "msg_native_snapshot_unsupported",
-      "value": "The Native engine does not support snapshots or image optimization."
+      "value": "The User mode engine does not support snapshots or image optimization."
     },
     {
       "name": "msg_native_builtin_disk_missing",
@@ -1850,7 +1850,7 @@
     },
     {
       "name": "guide_image_build_desc",
-      "value": "Build your own Native images, such as Ubuntu"
+      "value": "Build your own User mode images, such as Ubuntu"
     }
   ]
 }
