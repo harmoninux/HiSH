@@ -31,6 +31,8 @@
 #define LOG_DOMAIN 0x3300
 #define LOG_TAG "HiSH"
 
+#include <DeviceSecurityKit/device_security_mode.h>
+
 // VNC Utils (key mapping)
 #include "include/utils.hpp"
 // VNC NAPI bindings (separate module)
@@ -60,18 +62,25 @@ static QemuSystemEntry getQemuSystemEntry(bool supportJit) {
         return qemuSystemEntry;
     }
 
-    // 根据设备类型选择 .so：phone 用 TCI，tablet/2in1 用 JIT
+    // 坚盾模式下禁用 JIT：即使 tablet/2in1 也强制使用 TCI
+    DSM_DeviceSecurityMode securityMode = HMS_DSM_GetDeviceSecurityMode();
+    bool shieldMode = (securityMode == DSM_SECURE_SHIELD_MODE);
+    OH_LOG_INFO(LOG_APP, "Device security mode: %{public}d, shieldMode=%{public}d",
+                (int)securityMode, shieldMode);
+
+    // 根据设备类型选择 .so：phone/坚盾模式 用 TCI，tablet/2in1 用 JIT
     void *libQemuHandle = nullptr;
 
-    if (supportJit) {
+    if (supportJit && !shieldMode) {
         // tablet/2in1: 直接加载 JIT 版本
         OH_LOG_INFO(LOG_APP, "Loading QEMU: libqemu-system-aarch64.so (JIT)");
         libQemuHandle = dlopen("libqemu-system-aarch64.so", RTLD_LAZY);
     } else {
-        // phone: 优先加载 TCI 版本，失败则回退到 JIT 版本
+        // phone 或坚盾模式: 优先加载 TCI 版本
         OH_LOG_INFO(LOG_APP, "Loading QEMU: libqemu-system-aarch64-tci.so (TCI)");
         libQemuHandle = dlopen("libqemu-system-aarch64-tci.so", RTLD_LAZY);
-        if (!libQemuHandle) {
+        if (!libQemuHandle && !shieldMode) {
+            // 坚盾模式不允许回退到 JIT
             OH_LOG_INFO(LOG_APP, "TCI load failed (errno=%{public}d), falling back to JIT", errno);
             libQemuHandle = dlopen("libqemu-system-aarch64.so", RTLD_LAZY);
         }

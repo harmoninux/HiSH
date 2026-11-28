@@ -130,3 +130,13 @@ if(ZLIB_FOUND)
     include_directories(${ZLIB_INCLUDE_DIRS})
     target_compile_definitions(hish_main PRIVATE LIBVNCSERVER_HAVE_LIBZ)
 endif()
+
+# DeviceSecurityKit (坚盾模式检测)
+if(OHOS_ARCH STREQUAL "x86_64")
+    set(DSM_LIB_DIR x86_64-linux-ohos)
+else()
+    set(DSM_LIB_DIR aarch64-linux-ohos)
+endif()
+find_library(DEVICE_SECURITY_MODE_LIB device_security_mode.z
+    HINTS ${HMOS_SDK_NATIVE}/sysroot/usr/lib/${DSM_LIB_DIR})
+target_link_libraries(hish_main PUBLIC ${DEVICE_SECURITY_MODE_LIB})

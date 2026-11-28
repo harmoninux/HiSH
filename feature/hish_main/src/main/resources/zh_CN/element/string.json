@@ -10,7 +10,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "HiSH 开发版"
+      "value": "HiSH"
     },
     {
       "name": "Setting_title",
@@ -1718,7 +1718,7 @@
     },
     {
       "name": "display_status_bar",
-      "value": "状态栏"
+      "value": "状态栏（测试）"
     },
     {
       "name": "guest_status_bar_desc",
@@ -1847,6 +1847,26 @@
     {
       "name": "guide_image_build_desc",
       "value": "制作 Ubuntu 等 User mode 引擎镜像"
+    },
+    {
+      "name": "issues_feedback",
+      "value": "问题反馈"
+     },
+    {
+      "name": "issues_feedback_desc",
+      "value": "咨询或反馈使用过程中遇到的问题"
+    },
+    {
+      "name": "like_this_app_desc",
+      "value": "感觉太棒了，鼓励一下"
+    },
+    {
+      "name": "fast_code_jit_desc",
+      "value": "如何提升HiSH的运行效率"
+    },
+    {
+      "name": "user_guide_desc",
+      "value": "基本的使用方法"
     }
   ]
 }

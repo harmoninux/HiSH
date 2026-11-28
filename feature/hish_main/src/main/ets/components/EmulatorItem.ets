@@ -74,6 +74,7 @@ export default struct EmulatorItem {
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onStart(this.emulator))
             .height(20)
+          if (false) {
           Button($r('app.string.pm_btn_shutdown'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
             .attributeModifier(this.immersiveButton)
             .fontSize($r('sys.float.Body_M'))
@@ -86,18 +87,21 @@ export default struct EmulatorItem {
               .onClick(() => this.onImageManage(this.emulator))
               .height(20)
           }
+          }
         } else {
           Button($r('app.string.btn_run'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
             .attributeModifier(this.immersiveButton)
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onStart(this.emulator))
             .height(20)
+          if (false) {
           if (this.emulator.engine !== 'uml') {
             Button($r('app.string.btn_image_management'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
               .attributeModifier(this.immersiveButton)
               .fontSize($r('sys.float.Body_M'))
               .onClick(() => this.onImageManage(this.emulator))
               .height(20)
+          }
           }
         }
       }

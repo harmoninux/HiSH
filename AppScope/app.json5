@@ -1,9 +1,9 @@
 {
   "app": {
-    "bundleName": "dev.hackeris.hish",
+    "bundleName": "app.hackeris.hish",
     "vendor": "hackeris",
-    "versionCode": 1000019,
-    "versionName": "1.0.19",
+    "versionCode": 1000021,
+    "versionName": "1.0.21",
     "icon": "$media:app_layered_image",
     "label": "$string:app_name"
   }

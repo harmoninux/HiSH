@@ -1,5 +1,4 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
-import { bundleManager } from '@kit.AbilityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import napi from 'libhish_main.so'
 import { defaultEmulator, PortMapping } from '../model/Emulator'
@@ -124,9 +123,7 @@ function startVm(options: VmOptions): boolean {
     '-device', 'virtserialport,chardev=qga0,bus=virtio-serial0.0,name=org.qemu.guest_agent.0'
   ]
 
-  const sharedUserFolder = deviceInfo.deviceType !== '2in1' ? [] :
-    ["-fsdev", "local,security_model=mapped-file,id=fsdev1,path=/storage/Users/currentUser", "-device",
-      "virtio-9p-pci,id=fs1,fsdev=fsdev1,mount_tag=usershare"]
+  const sharedUserFolder = []
 
   const vnc: string[] = options.vncEnabled ? [
     '-vnc', `${options.vncPortMode === 'lan' ? '0.0.0.0' : '127.0.0.1'}:${options.vncPort - 5900}`,
@@ -164,11 +161,8 @@ function startVm(options: VmOptions): boolean {
     fs.mkdirSync(options.sharedFolder)
   }
 
-  // 上架应用市场的包（app.hackeris.hish）因商店政策限制不支持 JIT，只能走 TCI；
-  // 其余包名（源码构建/开发版 dev.hackeris.hish 等）启用 JIT
-  const appBundleName: string = bundleManager.getBundleInfoForSelfSync(
-    bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).name;
-  const supportJit: boolean = appBundleName !== 'app.hackeris.hish';
+  // release 分支按设备类型控制：phone 使用 TCI 解释执行，tablet/2in1 启用 JIT
+  const supportJit: boolean = deviceInfo.deviceType !== 'phone';
 
   const started: boolean = napi.startVM({
     argsLines: args.join('\n'),

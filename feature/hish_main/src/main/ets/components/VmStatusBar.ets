@@ -561,6 +561,7 @@ export struct VmStatusBar {
                 .margin({ right: 10 })
             }
 
+            if (false) {
             // SWAP (仅在有数据时显示)
             if (this.settings.showSwap) {
               if (this.status.agentConnected && this.status.swapTotal > 0) {
@@ -586,6 +587,7 @@ export struct VmStatusBar {
                   .fontSize(12)
                   .fontColor('#FFFFFF')
               }
+            }
             }
           }
         }
@@ -684,6 +686,7 @@ export struct VmStatusBar {
                 : '-',
               (checked: boolean) => { this.settings.showDisk = checked })
 
+            if (false) {
             // SWAP
             this.statusRow(this.settings.showSwap, '💫', 'SWAP',
               this.status.agentConnected && this.status.swapTotal > 0
@@ -697,6 +700,7 @@ export struct VmStatusBar {
                 ? (this.status.sshRunning ? getContext(this).resourceManager.getStringSync($r('app.string.status_ssh_on').id) : getContext(this).resourceManager.getStringSync($r('app.string.status_ssh_off').id))
                 : '-',
               (checked: boolean) => { this.settings.showSsh = checked })
+            }
           } else {
             Text($r('app.string.msg_enable_monitor_hint'))
               .fontSize(14)
