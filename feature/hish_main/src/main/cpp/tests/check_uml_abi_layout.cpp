@@ -45,8 +45,10 @@ void session_layout()
     SAME_OFFSET(Mirror, Upstream, scanout_notify_fd);
     SAME_OFFSET(Mirror, Upstream, scanout_width);
     SAME_OFFSET(Mirror, Upstream, scanout_height);
+    SAME_OFFSET(Mirror, Upstream, cpu_count);
     SAME_OFFSET(Mirror, Upstream, keyboard_fd);
     SAME_OFFSET(Mirror, Upstream, mouse_fd);
+    SAME_OFFSET(Mirror, Upstream, touch_fd);
     SAME_OFFSET(Mirror, Upstream, readonly_disk_path);
     SAME_OFFSET(Mirror, Upstream, diagnostics);
     SAME_OFFSET(Mirror, Upstream, share_fds);
@@ -114,6 +116,7 @@ void media_and_report_layout()
         expect(ShellReportVersion == HISH_UML_REPORT_VERSION, "exit report version constant");
     }
     expect(UML_OHOS_MAX_GUEST_ARGS == HISH_UML_MAX_GUEST_ARGS, "guest argument limit");
+    expect(UML_OHOS_MAX_CPUS == HISH_UML_MAX_CPUS, "maximum vCPU count");
     expect(UML_OHOS_SHARE_SLOTS == HISH_UML_SHARE_SLOTS, "share slot count constant");
     expect(UML_OHOS_MAX_HOST_FORWARDS == HISH_UML_MAX_HOST_FORWARDS, "host forward limit");
     expect(UML_OHOS_MAX_HOST_FORWARD_BYTES == HISH_UML_MAX_HOST_FORWARD_BYTES,

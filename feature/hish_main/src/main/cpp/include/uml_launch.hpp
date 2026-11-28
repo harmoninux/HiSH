@@ -15,15 +15,19 @@
 
 namespace hish {
 
-// Guest RAM windows the uml-ohos runtime carries (see uml_shell.cpp): 512 MiB,
-// 1 GiB and 2 GiB. HiSH's memory setting maps to the next larger one.
+// The uml-ohos device window starts at 48 GiB and ends at 62 GiB. The
+// auxiliary allowance caps at 4 GiB and the fixed vhost/stub reservation is
+// 1 GiB + 44 KiB, so the largest 1 MiB-aligned guest RAM is 9 GiB - 1 MiB.
+// 16 GiB cannot fit. Keep this policy in one place; the worker derives the
+// actual layout and rejects a size that no longer fits an upstream window.
+inline constexpr int UmlMaxMemoryMiB = 9215;
+
+// Guest RAM is 1 MiB-aligned. 0 means the value is outside the runtime window.
 inline uint64_t UmlMemoryBytes(int memory_mib)
 {
-    if (memory_mib <= 512)
-        return 512ULL << 20;
-    if (memory_mib <= 1024)
-        return 1024ULL << 20;
-    return 2048ULL << 20;
+    if (memory_mib < 1 || memory_mib > UmlMaxMemoryMiB)
+        return 0;
+    return static_cast<uint64_t>(memory_mib) << 20;
 }
 
 struct UmlLaunchInputs {
@@ -33,6 +37,9 @@ struct UmlLaunchInputs {
     int report_fd = -1;
     std::string cache_dir;
     std::string management_dir;
+    // An existing writable disk image. Empty means the persistent seed disk
+    // below is used instead.
+    std::string disk_path;
     // Persistent disk: expanded once from the seed, then reused.
     std::string disk_directory;
     std::string disk_name; // empty boots without a disk
@@ -46,7 +53,8 @@ struct UmlLaunchInputs {
     // /proc/cmdline, the same way uml-ohos products pass their own settings.
     bool shared_folder_readonly = false;
     bool enable_network = false;
-    int memory_mib = 0;
+    int memory_mib = 512;
+    int cpu_count = 1;
     // Host listeners forwarded into the guest, formatted for SLiRP:
     // "[tcp:|udp:][HOSTADDR:]HOSTPORT-[GUESTADDR:]GUESTPORT".
     std::vector<std::string> host_forwards;
@@ -65,12 +73,14 @@ public:
             return -EINVAL;
         cache_dir_ = inputs.cache_dir;
         management_dir_ = inputs.management_dir;
+        disk_path_ = inputs.disk_path;
         disk_directory_ = inputs.disk_directory;
         disk_name_ = inputs.disk_name;
         guest_args_.clear();
         guest_arg_ptrs_.clear();
 
         HishUmlLaunchRequest request{};
+        request.disk_seed.fd = -1;
         request.version = HISH_UML_LAUNCH_VERSION;
         request.size = sizeof(request);
         auto &session = request.session;
@@ -85,7 +95,7 @@ public:
         session.management_dir = management_dir_.c_str();
         session.enable_network = inputs.enable_network ? 1 : 0;
         session.scanout_fd = session.scanout_notify_fd = -1;
-        session.keyboard_fd = session.mouse_fd = -1;
+        session.keyboard_fd = session.mouse_fd = session.touch_fd = -1;
         for (int i = 0; i < HISH_UML_SHARE_SLOTS; ++i) {
             session.share_fds[i] = inputs.share_fds[i];
         }
@@ -100,7 +110,13 @@ public:
             std::memcpy(session.host_forwards[index], forward.c_str(), forward.size() + 1);
         }
         session.host_forward_count = static_cast<uint32_t>(inputs.host_forwards.size());
-        session.guest_memory_bytes = UmlMemoryBytes(inputs.memory_mib);
+        const uint64_t memory_bytes = UmlMemoryBytes(inputs.memory_mib);
+        if (memory_bytes == 0)
+            return -EINVAL;
+        session.guest_memory_bytes = memory_bytes;
+        if (inputs.cpu_count < 1 || inputs.cpu_count > static_cast<int>(HISH_UML_MAX_CPUS))
+            return -EINVAL;
+        session.cpu_count = static_cast<uint32_t>(inputs.cpu_count);
         if (inputs.shared_folder_readonly) {
             guest_args_.push_back("hish_shared_ro=1");
             guest_arg_ptrs_.push_back(guest_args_.back().c_str());
@@ -108,7 +124,13 @@ public:
             session.guest_arg_count = static_cast<uint32_t>(guest_arg_ptrs_.size());
         }
         request.report_fd = inputs.report_fd;
-        if (!disk_name_.empty()) {
+        if (!disk_path_.empty()) {
+            // A caller-supplied image is already a complete disk. The worker
+            // refuses session.disk_path together with its seed fields.
+            if (!disk_name_.empty() || inputs.disk_seed_fd >= 0)
+                return -EINVAL;
+            session.disk_path = disk_path_.c_str();
+        } else if (!disk_name_.empty()) {
             request.disk_directory = disk_directory_.c_str();
             request.disk_name = disk_name_.c_str();
             request.disk_seed.fd = inputs.disk_seed_fd;
@@ -127,7 +149,7 @@ public:
 
 private:
     HishUmlLaunchRequest request_{};
-    std::string cache_dir_, management_dir_, disk_directory_, disk_name_;
+    std::string cache_dir_, management_dir_, disk_path_, disk_directory_, disk_name_;
     std::vector<std::string> guest_args_;
     std::vector<const char *> guest_arg_ptrs_;
 };

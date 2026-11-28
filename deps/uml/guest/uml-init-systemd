@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# Reference /usr/local/sbin/uml-init for a Native image whose distro runs
+# systemd. The boot ramdisk mounts the image's ext4 partition as /, then execs
+# this file as PID 1. It mounts the HiSH HostFS slots, reports readiness on
+# hvc0, and hands the rest of the boot to the distro init.
+#
+# The Alpine seed uses alpine-init instead: it starts a login shell directly
+# and handles shutdown signals itself. A systemd image lets systemd own PID 1,
+# so the shutdown ladder's poweroff reaches systemd normally.
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export TERM=xterm-256color
+
+mkdir -p /dev/pts /mnt/shared /mnt/usershare
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2>/dev/null || true
+
+shared_options=hostfs=0,nodev,nosuid
+for parameter in $(cat /proc/cmdline); do
+    [ "$parameter" = hish_shared_ro=1 ] && shared_options="$shared_options,ro"
+done
+mount -t hostfs none /mnt/shared -o "$shared_options" || \
+    echo '[HiSH] Shared folder unavailable' >&2
+mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || true
+
+echo '[HiSH] Guest ready' >/dev/hvc0
+exec /sbin/init

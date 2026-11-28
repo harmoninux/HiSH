@@ -116,18 +116,29 @@ export default struct EmulatorListGrid {
     const id = util.generateRandomUUID()
 
     const base = AppStorage.get(appOption.rootfsBaseDir) as string;
-    const target = base + '/' + id + src.rootFilesystem.substring(src.rootFilesystem.lastIndexOf('.'))
-
-    const srcRootfs = src.rootFilesystem
+    const isUml = src.engine === 'uml'
+    let source = src.rootFilesystem
+    if (isUml && source.length === 0) {
+      source = this.builtinDiskPath(src)
+      if (!fs.accessSync(source, fs.AccessModeType.EXIST)) {
+        this.promptAction.showToast({
+          message: $r('app.string.msg_native_builtin_disk_missing'),
+          duration: 3000
+        })
+        return
+      }
+    }
+    const target = base + '/' + id + (isUml ? '.img' : src.rootFilesystem.substring(src.rootFilesystem.lastIndexOf('.')))
 
     this.exportProgress.open()
     try {
-      await copyFile(srcRootfs, target)
+      await copyFile(source, target)
 
       const rootfs: RootFilesystem = {
         id,
         name: this.tempRootfsName.trim(),
-        path: target
+        path: target,
+        format: isUml ? 'raw' : 'qcow2'
       }
       this.rootFilesystems.push(rootfs)
 
@@ -139,6 +150,10 @@ export default struct EmulatorListGrid {
       message: $r('app.string.msg_export_complete'),
       duration: 3000
     })
+  }
+
+  private builtinDiskPath(item: Emulator): string {
+    return this.filesDir + '/vm/uml/hish-alpine-' + item.id + '.img'
   }
 
   validateRootfsName(): boolean {
@@ -197,25 +212,27 @@ export default struct EmulatorListGrid {
         this.gracefulShutdownAndWait()
       },
       onExport: async (item: Emulator): Promise<void> => {
-        // 检查是否有快照
-        try {
-          const result: string = napi.getSnapshots(item.rootFilesystem)
-          const response: Record<string, ESObject> = JSON.parse(result) as Record<string, ESObject>
-          const snapshots: Array<ESObject> = response['snapshots'] as Array<ESObject>
+        // QEMU 的 qcow2 镜像带快照时不允许直接导出；Native raw 镜像没有快照。
+        if (item.engine !== 'uml') {
+          try {
+            const result: string = napi.getSnapshots(item.rootFilesystem)
+            const response: Record<string, ESObject> = JSON.parse(result) as Record<string, ESObject>
+            const snapshots: Array<ESObject> = response['snapshots'] as Array<ESObject>
 
-          if (snapshots && snapshots.length > 0) {
-            this.promptAction.showDialog({
-              title: $r('app.string.dialog_cannot_export'),
-              message: $r('app.string.msg_export_has_snapshots'),
-              buttons: [
-                { text: $r('app.string.btn_got_it'), color: '#007DFF' }
-              ]
-            })
-            return
+            if (snapshots && snapshots.length > 0) {
+              this.promptAction.showDialog({
+                title: $r('app.string.dialog_cannot_export'),
+                message: $r('app.string.msg_export_has_snapshots'),
+                buttons: [
+                  { text: $r('app.string.btn_got_it'), color: '#007DFF' }
+                ]
+              })
+              return
+            }
+          } catch (e) {
+            hilog.error(0x0000, 'EmulatorListGrid', '检查快照失败: %{public}s', JSON.stringify(e))
+            // 检查失败时仍允许导出，但给出警告
           }
-        } catch (e) {
-          hilog.error(0x0000, 'EmulatorListGrid', '检查快照失败: %{public}s', JSON.stringify(e))
-          // 检查失败时仍允许导出，但给出警告
         }
 
         this.selectedId = item.id
@@ -313,11 +330,20 @@ export default struct EmulatorListGrid {
 
     const i = this.emulators.findIndex(it => it.id === item.id)
 
-    const rootfs = item.rootFilesystem
-    try {
-      fs.unlinkSync(rootfs)
-    } catch (e) {
-      hilog.info(1, "EmulatorManagement", "failed to delete %{public}s", rootfs)
+    const rootfs = item.rootFilesystem.length > 0
+      ? item.rootFilesystem
+      : (item.engine === 'uml' ? this.builtinDiskPath(item) : '')
+    if (rootfs.length > 0) {
+      try {
+        fs.unlinkSync(rootfs)
+      } catch (e) {
+        hilog.info(1, "EmulatorManagement", "failed to delete %{public}s", rootfs)
+      }
+      try {
+        fs.unlinkSync(rootfs + '.lock')
+      } catch (e) {
+        // 锁文件不存在时忽略
+      }
     }
 
     this.emulators.splice(i, 1)
@@ -331,13 +357,27 @@ export default struct EmulatorListGrid {
     const id = util.generateRandomUUID()
 
     const base = AppStorage.get(appOption.vmBaseDir) as string;
-    const target = base + '/' + id + src.rootFilesystem.substring(src.rootFilesystem.lastIndexOf('.'))
-
-    const srcRootfs = src.rootFilesystem
+    let source = src.rootFilesystem
+    let target = ''
+    if (src.engine === 'uml' && source.length === 0) {
+      // 内置盘已经展开时复制一份，保持“复制模拟器就是克隆磁盘”的语义；
+      // 尚未展开时留空，新模拟器首次启动会生成自己的内置盘。
+      const builtin = this.builtinDiskPath(src)
+      if (fs.accessSync(builtin, fs.AccessModeType.EXIST)) {
+        source = builtin
+        target = base + '/' + id + '.img'
+      }
+    } else if (source.length > 0) {
+      target = base + '/' + id + (src.engine === 'uml'
+        ? '.img'
+        : source.substring(source.lastIndexOf('.')))
+    }
 
     this.copyProgress.open()
     try {
-      await copyFile(srcRootfs, target)
+      if (source.length > 0 && target.length > 0) {
+        await copyFile(source, target)
+      }
 
       const emulator: Emulator = {
         id,
@@ -378,6 +418,13 @@ export default struct EmulatorListGrid {
   }
 
   openImageManageDialog(emulator: Emulator) {
+    if (emulator.engine === 'uml') {
+      this.promptAction.showToast({
+        message: $r('app.string.msg_native_snapshot_unsupported'),
+        duration: 3000
+      })
+      return
+    }
     this.selectedEmulatorForImage = emulator
     this.imageManagementController = new CustomDialogController({
       builder: CustomContentDialog({

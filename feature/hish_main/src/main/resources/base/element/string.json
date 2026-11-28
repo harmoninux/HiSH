@@ -1743,6 +1743,114 @@
     {
       "name": "setting_engine_desc",
       "value": "Select the VM engine"
+    },
+    {
+      "name": "engine_qemu_label",
+      "value": "QEMU (Legacy)"
+    },
+    {
+      "name": "engine_native_label",
+      "value": "Native (New)"
+    },
+    {
+      "name": "engine_select_title",
+      "value": "Select Engine"
+    },
+    {
+      "name": "engine_select_content",
+      "value": "The engine cannot be changed after creation. Native uses the new .img format and provides a terminal only; QEMU uses qcow2 images."
+    },
+    {
+      "name": "engine_select_content_qemu_only",
+      "value": "This build provides the QEMU engine only."
+    },
+    {
+      "name": "setting_engine_locked",
+      "value": "Fixed after creation"
+    },
+    {
+      "name": "setting_native_image_desc",
+      "value": "Built-in Alpine or an imported Native .img image"
+    },
+    {
+      "name": "native_image_builtin",
+      "value": "Alpine Linux (built-in)"
+    },
+    {
+      "name": "err_need_image",
+      "value": "Please select an image"
+    },
+    {
+      "name": "setting_port_mapping_limit",
+      "value": "The Native engine supports at most 16 port mappings."
+    },
+    {
+      "name": "msg_port_mapping_limit",
+      "value": "Limit 16 reached"
+    },
+    {
+      "name": "image_type_qemu",
+      "value": "Legacy · QEMU"
+    },
+    {
+      "name": "image_type_native",
+      "value": "New · Native"
+    },
+    {
+      "name": "label_image_type",
+      "value": "Image type"
+    },
+    {
+      "name": "label_native_partition",
+      "value": "Partition"
+    },
+    {
+      "name": "label_native_filesystem",
+      "value": "Filesystem"
+    },
+    {
+      "name": "label_native_spec",
+      "value": "Image spec"
+    },
+    {
+      "name": "value_native_partition_layout",
+      "value": "GPT, 1 Linux partition at LBA 2048"
+    },
+    {
+      "name": "value_native_spec_ok",
+      "value": "Native image v1"
+    },
+    {
+      "name": "value_native_spec_invalid",
+      "value": "Not a valid Native image"
+    },
+    {
+      "name": "msg_native_image_invalid",
+      "value": "The selected file is not a valid Native image."
+    },
+    {
+      "name": "msg_native_image_type_unknown",
+      "value": "Unsupported image format."
+    },
+    {
+      "name": "msg_image_import_failed",
+      "value": "Failed to import the image. Check available storage and try again."
+    },
+    {
+      "name": "msg_native_snapshot_unsupported",
+      "value": "The Native engine does not support snapshots or image optimization."
+    },
+    {
+      "name": "msg_native_builtin_disk_missing",
+      "value": "Start the emulator once before exporting its built-in disk."
+    },
+    {
+      "name": "guide_image_build_title",
+      "value": "Image Creation"
+    },
+    {
+      "name": "guide_image_build_desc",
+      "value": "Build your own Native images, such as Ubuntu"
     }
   ]
 }

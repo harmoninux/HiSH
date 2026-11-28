@@ -55,6 +55,7 @@ const CANDIDATES: MappingCandidate[] = [{
 export struct PortMappingEdit {
   @Watch('onItemsChanged') @State items: PortMappingItem[] = []
   @Require onChanged: (value: PortMappingItem[]) => void
+  @Prop maxItems: number = 0
   @State indexToRemove: number = -1
   @Watch('onCandidateToAdd') @State candidateToAdd: number | undefined = undefined
   confirmController: CustomDialogController = new CustomDialogController({
@@ -97,8 +98,15 @@ export struct PortMappingEdit {
   })
 
   private addPortMapping() {
+    if (this.atLimit()) {
+      return
+    }
     const id = util.generateRandomUUID()
     this.items.push({ id, model: {} });
+  }
+
+  private atLimit(): boolean {
+    return this.maxItems > 0 && this.items.length >= this.maxItems
   }
 
   build() {
@@ -124,23 +132,30 @@ export struct PortMappingEdit {
 
         Blank().layoutWeight(1)
 
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(18)
-          .fontColor([$r('sys.color.icon_secondary')])
-          .margin({ right: 8 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.8 })
-          .bindMenu([{
-            value: $r('app.string.add_freq_used_port'),
-            action: () => {
-              this.candidateToAdd = undefined
-              this.portCandidatesController.open()
-            }
-          }, {
-            value: $r('app.string.menu_custom_port'),
-            action: () => {
-              this.addPortMapping();
-            }
-          }])
+        if (this.atLimit()) {
+          Text($r('app.string.msg_port_mapping_limit'))
+            .fontSize($r('sys.float.Body_S'))
+            .fontColor($r('sys.color.font_tertiary'))
+            .margin({ right: 8 })
+        } else {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.icon_secondary')])
+            .margin({ right: 8 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.8 })
+            .bindMenu([{
+              value: $r('app.string.add_freq_used_port'),
+              action: () => {
+                this.candidateToAdd = undefined
+                this.portCandidatesController.open()
+              }
+            }, {
+              value: $r('app.string.menu_custom_port'),
+              action: () => {
+                this.addPortMapping();
+              }
+            }])
+        }
       }
       .height(48)
 
@@ -230,7 +245,7 @@ export struct PortMappingEdit {
   }
 
   onCandidateToAdd() {
-    if (this.candidateToAdd !== undefined) {
+    if (this.candidateToAdd !== undefined && !this.atLimit()) {
       const c: MappingCandidate = CANDIDATES[this.candidateToAdd!!]
       const id: string = util.generateRandomUUID();
       this.items.push({

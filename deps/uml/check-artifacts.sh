@@ -162,6 +162,57 @@ if (( hap )); then
                 { printf 'packaged file differs from the staged one: %s\n' "$raw" >&2; exit 1; }
         done
     done
+
+    # The tablet HAP requests ALLOW_WRITABLE_CODE_MEMORY, but a release profile
+    # only grants it when the ACL carries the permission. This can only be
+    # checked when local signing material produced a signed HAP.
+    signed_tablet="$repo/product/tablet/build/default/outputs/default/tablet-default-signed.hap"
+    sign_tool="$tool_home/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar"
+    if [[ -f $signed_tablet && -f $sign_tool ]] && command -v java > /dev/null; then
+        java -jar "$sign_tool" verify-app -inFile "$signed_tablet" \
+            -outCertChain "$work/tablet-cert.cer" -outProfile "$work/tablet-profile.p7b" > /dev/null 2>&1 ||
+            { printf 'cannot verify the signed tablet HAP\n' >&2; exit 1; }
+        python3 - "$work/tablet-profile.p7b" <<'PY'
+import json
+import sys
+
+permission = "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY"
+data = open(sys.argv[1], "rb").read()
+start = data.find(b'{"version-name"')
+if start < 0:
+    raise SystemExit("no provisioning profile in the signed tablet HAP")
+depth = 0
+in_string = False
+escaped = False
+end = None
+for index in range(start, len(data)):
+    byte = data[index]
+    if in_string:
+        if escaped:
+            escaped = False
+        elif byte == ord("\\"):
+            escaped = True
+        elif byte == ord('"'):
+            in_string = False
+    elif byte == ord('"'):
+        in_string = True
+    elif byte == ord("{"):
+        depth += 1
+    elif byte == ord("}"):
+        depth -= 1
+        if depth == 0:
+            end = index + 1
+            break
+if end is None:
+    raise SystemExit("truncated provisioning profile in the signed tablet HAP")
+profile = json.loads(data[start:end].decode("utf-8"))
+acls = profile.get("acls", {}).get("allowed-acls", [])
+if permission not in acls:
+    raise SystemExit("the tablet signing profile does not grant " + permission)
+PY
+    else
+        printf 'skipping signed tablet ACL check: signing material or hap-sign-tool unavailable\n'
+    fi
 fi
 
 echo "check-artifacts OK"

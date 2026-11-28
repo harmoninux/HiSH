@@ -3,6 +3,7 @@ import { bundleManager } from '@kit.AbilityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import napi from 'libhish_main.so'
 import { defaultEmulator, PortMapping } from '../model/Emulator'
+import { getMemSize, memOptions } from './systemProfile'
 import deviceInfo from '@ohos.deviceInfo'
 
 const DOMAIN = 0x0000
@@ -25,30 +26,45 @@ interface VmOptions {
   vncPortMode: string  // 'local' | 'lan'
   vncPort: number      // VNC port number (e.g. 5900)
   engine: string       // 'qemu' | 'uml'
+  emulatorId: string   // UML 内置种子盘的每模拟器磁盘名
   filesDir: string     // 应用数据目录（UML 引擎磁盘/资产位置）
   cacheDir: string     // 应用缓存目录（UML mconsole 管理目录位置）
-}
-
-// UML 引擎 B1 只带 2 GiB 以内的实测内存窗口档位（设计文档 builder-check 裁决 3）
-function clampUmlMemory(memory: number): number {
-  return memory <= 512 ? 512 : memory <= 1024 ? 1024 : 2048
 }
 
 function startUmlVm(options: VmOptions): boolean {
   if (fs.accessSync(options.serialUnixSocket, fs.AccessModeType.EXIST)) {
     fs.unlinkSync(options.serialUnixSocket)
   }
-  const clamped = clampUmlMemory(options.memory)
-  if (clamped !== options.memory) {
-    hilog.info(DOMAIN, 'testTag', 'UML engine clamps memory %{public}d to %{public}d MiB', options.memory, clamped)
+  // Native 与 QEMU 共用宿主内存档位；旧配置超出 Native 地址窗口时回落到
+  // 最接近的较小标准档位。
+  const capabilities = napi.getUmlCapabilities()
+  const maxMemory = capabilities.maxMemoryMiB > 0 ? capabilities.maxMemoryMiB : Number.MAX_SAFE_INTEGER
+  const sizes = memOptions.filter(c => c <= maxMemory && c < getMemSize())
+  const memory = sizes.length === 0 || sizes.includes(options.memory)
+    ? options.memory
+    : sizes[sizes.length - 1]
+  if (memory !== options.memory) {
+    hilog.info(DOMAIN, 'testTag', 'UML engine maps memory %{public}d to %{public}d MiB',
+      options.memory, memory)
+  }
+  const cpu = Math.min(Math.max(1, options.cpu), Math.max(1, capabilities.maxCpu))
+  if (cpu !== options.cpu) {
+    hilog.info(DOMAIN, 'testTag', 'UML engine maps cpu %{public}d to %{public}d', options.cpu, cpu)
   }
   const usershare: boolean = deviceInfo.deviceType === '2in1'
   // QEMU 的 hostfwd 省略宿主地址时监听 0.0.0.0；UML 的 SLiRP 省略时只监听
   // 127.0.0.1，这里显式写地址以保持两个引擎行为一致。
   const hostForwards = options.portMapping.map(it => `0.0.0.0:${it.host}-${it.guest}`)
+  const imagePath = options.rootFilesystem ?? ''
+  // 内置 Alpine 用种子盘，首次启动展开到每模拟器独立的磁盘；自定义
+  // Native 镜像直接作为 ubd0d 使用，不再经过种子盘。
+  const diskName = imagePath ? '' : `hish-alpine-${options.emulatorId}.img`
   return napi.startUmlVm({
     serialUnixSocket: options.serialUnixSocket,
-    memory: clamped,
+    memory,
+    cpu,
+    imagePath,
+    diskName,
     sharedFolderDir: options.sharedFolder ?? '',
     sharedFolderReadonly: options.sharedFolderReadonly,
     usershareEnabled: usershare,

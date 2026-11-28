@@ -40,9 +40,8 @@ void serial_output_worker(const char *unix_socket_path);
 
 namespace {
 
-// Name the HiSH seed expands to; the same file is reused on every boot.
-constexpr const char *kUmlDiskName = "hish-alpine-v1.img";
 constexpr uint64_t kUmlDiskBytes = 1ULL << 30;
+
 // Each rung of the shutdown ladder waits this long for the guest to end.
 constexpr int kUmlStopWaitMs = 8000;
 
@@ -322,11 +321,42 @@ bool IsUmlAvailable()
     return load_uml_worker();
 }
 
-bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::string &shared_folder,
+bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu,
+    const std::string &image_path, const std::string &disk_name, const std::string &shared_folder,
     bool shared_readonly, bool usershare, const std::vector<std::string> &host_forwards,
     const std::string &files_dir, const std::string &cache_dir)
 {
 #ifdef __aarch64__
+    if (cpu < 1 || cpu > static_cast<int>(HISH_UML_MAX_CPUS)) {
+        OH_LOG_ERROR(LOG_APP, "invalid UML cpu count: %{public}d", cpu);
+        return false;
+    }
+    if (!image_path.empty() && !disk_name.empty()) {
+        OH_LOG_ERROR(LOG_APP, "an UML disk image and a seed disk name are mutually exclusive");
+        return false;
+    }
+    if (image_path.empty() && disk_name.empty()) {
+        OH_LOG_ERROR(LOG_APP, "an UML launch needs either a disk image or a seed disk name");
+        return false;
+    }
+    if (!image_path.empty() &&
+        (image_path.front() != '/' || image_path.find_first_of(",: \t\n\r") != std::string::npos)) {
+        OH_LOG_ERROR(LOG_APP, "invalid UML disk image path");
+        return false;
+    }
+    if (!disk_name.empty() &&
+        (disk_name.find('/') != std::string::npos || disk_name == "." || disk_name == "..")) {
+        OH_LOG_ERROR(LOG_APP, "invalid UML disk name");
+        return false;
+    }
+    if (!image_path.empty()) {
+        struct stat image{};
+        if (stat(image_path.c_str(), &image) != 0 || !S_ISREG(image.st_mode) || image.st_size <= 0 ||
+            image.st_size % 512 != 0) {
+            OH_LOG_ERROR(LOG_APP, "open UML disk image failed: errno=%{public}d", errno);
+            return false;
+        }
+    }
     bool expected = false;
     if (!uml_running.compare_exchange_strong(expected, true)) {
         OH_LOG_ERROR(LOG_APP, "an UML session is already running");
@@ -353,9 +383,12 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
         uml_running = false;
         return false;
     }
-    int seed_fd = open((files_dir + "/vm/uml/hish-alpine.img.gz").c_str(), O_RDONLY | O_CLOEXEC);
-    if (seed_fd < 0)
-        OH_LOG_WARN(LOG_APP, "open disk seed failed (keep existing image): errno=%{public}d", errno);
+    int seed_fd = -1;
+    if (image_path.empty()) {
+        seed_fd = open((files_dir + "/vm/uml/hish-alpine.img.gz").c_str(), O_RDONLY | O_CLOEXEC);
+        if (seed_fd < 0)
+            OH_LOG_WARN(LOG_APP, "open disk seed failed (keep existing image): errno=%{public}d", errno);
+    }
 
     const int share_fds[HISH_UML_SHARE_SLOTS] = {
         open_directory(shared_folder),
@@ -419,8 +452,23 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
     inputs.report_fd = result_pair[0];
     inputs.cache_dir = cache_dir;
     inputs.management_dir = management_dir;
+    const std::string built_in_disk = disk_name;
+    std::string resolved_image = image_path;
+    if (resolved_image.empty() && seed_fd < 0) {
+        // The seed has been dropped from a later build. A disk expanded by an
+        // earlier run is still a complete image and boots through the direct
+        // path.
+        const auto existing = files_dir + "/vm/uml/" + built_in_disk;
+        struct stat disk{};
+        if (stat(existing.c_str(), &disk) == 0 && S_ISREG(disk.st_mode) && disk.st_size > 0 &&
+            disk.st_size % 512 == 0) {
+            resolved_image = existing;
+            OH_LOG_INFO(LOG_APP, "using the existing UML disk without a seed");
+        }
+    }
+    inputs.disk_path = resolved_image;
     inputs.disk_directory = files_dir + "/vm/uml";
-    inputs.disk_name = kUmlDiskName;
+    inputs.disk_name = resolved_image.empty() ? built_in_disk : "";
     inputs.disk_seed_fd = seed_fd;
     inputs.disk_seed_length = seed_fd >= 0 ? fd_size(seed_fd) : 0ULL;
     inputs.disk_size = kUmlDiskBytes;
@@ -429,6 +477,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, const std::st
     inputs.shared_folder_readonly = shared_readonly;
     inputs.enable_network = true;
     inputs.memory_mib = memory;
+    inputs.cpu_count = cpu;
     inputs.host_forwards = host_forwards;
     auto request = std::make_shared<hish::UmlLaunchRequest>();
     const int built = request->Build(inputs);
@@ -612,6 +661,9 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
     }
     const auto socket_path = get_string_opt(env, args[0], "serialUnixSocket");
     const auto memory = get_int_opt(env, args[0], "memory", 1024);
+    const auto cpu = get_int_opt(env, args[0], "cpu", 1);
+    const auto image_path = get_string_opt(env, args[0], "imagePath");
+    const auto disk_name = get_string_opt(env, args[0], "diskName");
     const auto shared_folder = get_string_opt(env, args[0], "sharedFolderDir");
     const auto shared_readonly = get_bool_opt(env, args[0], "sharedFolderReadonly", false);
     const auto usershare = get_bool_opt(env, args[0], "usershareEnabled", false);
@@ -623,8 +675,8 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
         napi_get_boolean(env, false, &result);
         return result;
     }
-    const bool started = StartUmlVm(socket_path, memory, shared_folder, shared_readonly, usershare,
-        host_forwards, files_dir, cache_dir);
+    const bool started = StartUmlVm(socket_path, memory, cpu, image_path, disk_name, shared_folder,
+        shared_readonly, usershare, host_forwards, files_dir, cache_dir);
     napi_value result = nullptr;
     napi_get_boolean(env, started, &result);
     return result;
@@ -672,5 +724,25 @@ napi_value UmlAvailableWrap(napi_env env, napi_callback_info)
 {
     napi_value result = nullptr;
     napi_get_boolean(env, IsUmlAvailable(), &result);
+    return result;
+}
+
+napi_value UmlCapabilitiesWrap(napi_env env, napi_callback_info)
+{
+    napi_value result = nullptr;
+    if (napi_create_object(env, &result) != napi_ok)
+        return nullptr;
+
+    napi_value available = nullptr;
+    napi_get_boolean(env, IsUmlAvailable(), &available);
+    napi_set_named_property(env, result, "available", available);
+
+    napi_value max_cpu = nullptr;
+    napi_create_uint32(env, HISH_UML_MAX_CPUS, &max_cpu);
+    napi_set_named_property(env, result, "maxCpu", max_cpu);
+
+    napi_value max_memory = nullptr;
+    napi_create_uint32(env, hish::UmlMaxMemoryMiB, &max_memory);
+    napi_set_named_property(env, result, "maxMemoryMiB", max_memory);
     return result;
 }

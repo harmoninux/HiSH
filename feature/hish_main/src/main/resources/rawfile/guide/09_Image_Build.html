@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>镜像制作</title>
+    <link rel="stylesheet" type="text/css" href="css/dark.css">
+    <style>
+        body {
+            padding: 2em;
+            max-width: 920px;
+            margin: 0 auto;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+            font-size: 16px;
+            line-height: 1.7;
+            color: #e6e6e6;
+            background: #121212;
+        }
+        h1, h2, h3 { color: #ffffff; line-height: 1.3; }
+        h1 { font-size: 1.9em; border-bottom: 1px solid #333; padding-bottom: .3em; }
+        h2 { font-size: 1.4em; margin-top: 1.6em; }
+        h3 { font-size: 1.15em; margin-top: 1.3em; }
+        p, li { color: #d6d6d6; }
+        code {
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+            font-size: .92em;
+            background: #242424;
+            border-radius: 4px;
+            padding: .1em .3em;
+        }
+        pre {
+            background: #1d1d1d;
+            border: 1px solid #333;
+            border-radius: 8px;
+            padding: 1em;
+            overflow-x: auto;
+        }
+        pre code { background: transparent; padding: 0; }
+        table { width: 100%; border-collapse: collapse; margin: 1em 0; }
+        th, td { border: 1px solid #333; padding: .5em .7em; text-align: left; vertical-align: top; }
+        th { background: #1d1d1d; color: #ffffff; }
+        a { color: #6cb6ff; }
+        blockquote {
+            margin: 1em 0;
+            padding: .5em 1em;
+            border-left: 3px solid #555;
+            color: #bdbdbd;
+            background: #1a1a1a;
+        }
+        .note { color: #f0c36d; }
+    </style>
+</head>
+<body>
+<div class="markdown-body">
+    <h1>镜像制作</h1>
+    <p>Native（新版）引擎使用 raw 磁盘镜像，QEMU（旧版）引擎使用 qcow2 镜像。本指南说明 Native 镜像规范，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
+
+    <h2>新旧镜像的区别</h2>
+    <table>
+        <tr><th>项目</th><th>旧版镜像（QEMU）</th><th>新版镜像（Native）</th></tr>
+        <tr><td>文件格式</td><td>qcow2</td><td>raw，扩展名 <code>.img</code></td></tr>
+        <tr><td>包含内容</td><td>根文件系统，内核单独提供</td><td>完整 GPT 磁盘，根文件系统位于唯一 ext4 分区</td></tr>
+        <tr><td>可用引擎</td><td>QEMU（旧版）</td><td>Native（新版）</td></tr>
+        <tr><td>快照/优化</td><td>支持</td><td>不支持</td></tr>
+        <tr><td>终端</td><td>串口终端</td><td>hvc0 终端</td></tr>
+    </table>
+
+    <h2>Native 镜像规范 v1</h2>
+    <ul>
+        <li>文件：raw 磁盘镜像，扩展名 <code>.img</code>，大小按 512 字节对齐，建议 1–8 GiB。</li>
+        <li>分区：GPT，唯一一个 Linux 文件系统分区，起始 LBA 2048。</li>
+        <li>文件系统：ext4。</li>
+        <li>架构：aarch64 用户空间。</li>
+        <li>启动入口：<code>/usr/local/sbin/uml-init</code>，权限 0755，作为 PID 1 运行。</li>
+        <li>不支持：qcow2、多分区、LVM、btrfs、x86 根文件系统。</li>
+    </ul>
+    <p>启动时 HiSH 将镜像作为 <code>ubd0d=</code> 挂到 <code>/dev/ubda</code>，启动 ramdisk 以读写方式挂载 <code>/dev/ubda1</code>，然后执行 <code>/usr/local/sbin/uml-init</code>。</p>
+
+    <h3>uml-init 契约</h3>
+    <p>该脚本负责 HiSH 与 guest 之间的公共初始化：</p>
+    <ol>
+        <li>设置 <code>PATH</code>、<code>HOME</code>、<code>TERM</code>。</li>
+        <li>挂载 <code>/dev/pts</code> 和 <code>/tmp</code>。</li>
+        <li>把 HostFS 槽位 0 挂到 <code>/mnt/shared</code>，槽位 1 挂到 <code>/mnt/usershare</code>。</li>
+        <li>读取 <code>/proc/cmdline</code> 中的 <code>hish_shared_ro=1</code>，给槽位 0 加 <code>ro</code>。</li>
+        <li>启动 <code>eth0</code> 并获取 DHCP。</li>
+        <li>向 <code>/dev/hvc0</code> 输出 <code>[HiSH] Guest ready</code>。</li>
+        <li>启动交互 shell，或 <code>exec /sbin/init</code> 交给发行版 init。</li>
+    </ol>
+
+    <h2>制作 Ubuntu Base 镜像</h2>
+    <p>以下命令在 x86_64 Linux 主机上执行，生成 aarch64 镜像。以 Ubuntu Base 24.04 arm64 为例，实际文件名以 Ubuntu 发布页为准。</p>
+
+    <h3>1. 准备</h3>
+    <pre><code>sudo apt install -y qemu-user-static e2fsprogs util-linux curl
+curl -LO https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.1-base-arm64.tar.gz</code></pre>
+
+    <h3>2. 创建 GPT + ext4 磁盘</h3>
+    <pre><code>truncate -s 4G ubuntu-24.04-arm64.img
+
+sudo sfdisk ubuntu-24.04-arm64.img &lt;&lt;'EOF'
+label: gpt
+start=2048, type=linux
+EOF
+
+LOOP=$(sudo losetup --find --show --partscan ubuntu-24.04-arm64.img)
+sudo mkfs.ext4 -q -F -m 0 -L ubuntu "$LOOP"p1
+sudo mkdir -p /mnt/hish-root
+sudo mount "$LOOP"p1 /mnt/hish-root
+sudo tar -xpf ubuntu-base-24.04.1-base-arm64.tar.gz -C /mnt/hish-root
+sudo cp /usr/bin/qemu-aarch64-static /mnt/hish-root/usr/bin/</code></pre>
+
+    <h3>3. 进入 chroot 配置系统</h3>
+    <pre><code>sudo chroot /mnt/hish-root /bin/bash</code></pre>
+
+    <p>在 chroot 内执行：</p>
+    <pre><code>export DEBIAN_FRONTEND=noninteractive
+echo hish &gt; /etc/hostname
+
+# 串口登录：hvc0 自动登录 root。仅用于本地开发镜像。
+mkdir -p /etc/systemd/system/serial-getty@hvc0.service.d
+cat &gt; /etc/systemd/system/serial-getty@hvc0.service.d/autologin.conf &lt;&lt;'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
+Environment=TERM=xterm-256color
+EOF
+
+systemctl enable serial-getty@hvc0.service
+systemctl enable systemd-networkd.service
+
+# DHCP。SLiRP 的 DHCP 会提供 10.0.2.15 和 DNS。
+cat &gt; /etc/systemd/network/20-eth0.network &lt;&lt;'EOF'
+[Match]
+Name=eth0
+[Network]
+DHCP=yes
+EOF
+
+# 如果镜像里没有 systemd-resolved，直接写 SLiRP 的 DNS。
+systemctl enable systemd-resolved.service 2&gt;/dev/null || \
+    printf 'nameserver 10.0.2.3\n' &gt; /etc/resolv.conf
+
+mkdir -p /mnt/shared /mnt/usershare</code></pre>
+
+    <h3>4. 安装 uml-init</h3>
+    <p>把下面的脚本写到 <code>/usr/local/sbin/uml-init</code>，并设置可执行权限。Ubuntu 使用 systemd，因此脚本完成 HostFS 挂载后执行 <code>/sbin/init</code>。</p>
+    <pre><code>cat &gt; /usr/local/sbin/uml-init &lt;&lt;'EOF'
+#!/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export TERM=xterm-256color
+
+mkdir -p /dev/pts /mnt/shared /mnt/usershare
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2&gt;/dev/null || true
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2&gt;/dev/null || true
+
+shared_options=hostfs=0,nodev,nosuid
+for parameter in $(cat /proc/cmdline); do
+    [ "$parameter" = hish_shared_ro=1 ] &amp;&amp; shared_options="$shared_options,ro"
+done
+mount -t hostfs none /mnt/shared -o "$shared_options" || \
+    echo '[HiSH] Shared folder unavailable' &gt;&amp;2
+mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || true
+
+echo '[HiSH] Guest ready' &gt;/dev/hvc0
+exec /sbin/init
+EOF
+chmod 0755 /usr/local/sbin/uml-init</code></pre>
+
+    <h3>5. 收尾</h3>
+    <pre><code>exit
+
+sudo umount /mnt/hish-root
+sudo e2fsck -f "$LOOP"p1
+sudo losetup -d "$LOOP"</code></pre>
+
+    <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 Native v1 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 Native（新版）引擎和该镜像。</p>
+
+    <blockquote>
+        <p class="note">v1 只导入未压缩的 <code>.img</code>。传输时可以用 gzip 压缩，导入前先解压。镜像会被复制到应用目录，创建模拟器时再复制一份作为该模拟器的可写磁盘。</p>
+    </blockquote>
+
+    <h2>验证与排查</h2>
+    <ul>
+        <li>启动日志出现 <code>UML_BOOT_SWITCH_ROOT:/usr/local/sbin/uml-init</code> 表示分区和入口正确。</li>
+        <li>出现 <code>[HiSH] Guest ready</code> 表示 HostFS 和串口初始化完成。</li>
+        <li><code>UML_BOOT_ERROR:...</code> 表示启动 ramdisk 阶段失败，优先检查 GPT、ext4 和入口路径。</li>
+        <li>没有登录提示时检查 <code>serial-getty@hvc0</code> 是否启用。</li>
+        <li>没有网络时检查 <code>eth0</code> 是否存在，以及 <code>systemd-networkd</code> 是否运行。</li>
+        <li><code>/mnt/shared</code> 为空时检查 <code>uml-init</code> 中的 hostfs 挂载输出。</li>
+    </ul>
+
+    <p>CPU 数量、内存大小、端口映射和 VNC 属于创建模拟器时的运行配置，制作镜像时不需要关心。镜像只需要满足上面的格式和 <code>uml-init</code> 契约。</p>
+</div>
+</body>
+</html>

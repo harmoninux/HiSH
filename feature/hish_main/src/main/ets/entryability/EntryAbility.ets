@@ -12,6 +12,7 @@ import { defaultEmulator, defaultRootfs, Emulator, RootFilesystem } from '../mod
 import { util } from '@kit.ArkTS';
 import { fileUri, picker } from '@kit.CoreFileKit';
 import { backgroundRunningManager } from '../lib/backgroundRunningManager';
+import { inferImageFormat } from '../lib/nativeImage';
 
 const DOMAIN = 0x0000;
 
@@ -169,6 +170,7 @@ export default class EntryAbility extends UIAbility {
       vncPortMode,
       vncPort,
       engine: emulatorToStart.engine ?? 'qemu',
+      emulatorId: emulatorToStart.id,
       filesDir: appFilesDir,
       cacheDir: appTempDir as string
     })
@@ -264,6 +266,17 @@ export default class EntryAbility extends UIAbility {
     const rootFilesystems =
       JSON.parse(await appPref.get(appOption.rootFilesystems,
         JSON.stringify([defaultRootfs])) as string) as RootFilesystem[]
+    let formatAdded = false
+    rootFilesystems.forEach((it: RootFilesystem) => {
+      if (!it.format) {
+        it.format = inferImageFormat(it.path) ?? 'qcow2'
+        formatAdded = true
+      }
+    })
+    if (formatAdded) {
+      await appPref.put(appOption.rootFilesystems, JSON.stringify(rootFilesystems))
+      await appPref.flush()
+    }
     AppStorage.setOrCreate(appOption.rootFilesystems, rootFilesystems)
   }
 

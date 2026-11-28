@@ -167,9 +167,10 @@ echo "== build: kernel ($(basename -- "$uml_dir/kernel/shell.tsv")) =="
 bash kernel/mainline-6.18/build-disk-kernel.sh "$linux" "$OHOS_NDK" "$work/kernel" "$uml_dir/kernel/shell.tsv"
 
 echo "== build: workers =="
-# One worker per execution engine, both from the same kernel contract:
+# One worker per execution engine, both from the same SMP kernel contract:
 # phone ships the gadget worker, tablet and 2in1 the AArch64 JIT worker. The
-# JIT worker also carries the gadget backend and falls back to it when its
+# session passes cpu_count; the build-time 16 is only the worker's fallback.
+# The JIT worker also carries the gadget backend and falls back to it when its
 # executable-memory probe fails (upstream policy UML_OHOS_A64_ENGINE=auto).
 build_worker() {
     local directory=$1 label=$2
@@ -179,6 +180,7 @@ build_worker() {
         -DUML_KERNARIUM_SOURCE="$work/kernarium" \
         -DUML_OHOS_SLIRP_PREFIX="$work/network/prefix" \
         -DUML_OHOS_KERNEL_CONTRACT="$work/kernel/vmlinux.contract" \
+        -DUML_OHOS_SMP_KERNEL=ON -DUML_OHOS_SMP_CPUS=16 \
         -DUML_OHOS_ARM64_TBI=ON -DCMAKE_BUILD_TYPE=Release "$@"
     cmake --build "$directory" --target uml_shell_worker
     READELF="$OHOS_NDK/llvm/bin/llvm-readelf" bash kernel/mainline-6.18/check-shell-pair.sh \

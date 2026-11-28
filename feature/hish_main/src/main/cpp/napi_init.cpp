@@ -1219,6 +1219,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"stopUmlVm", nullptr, UmlStopVmWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"umlResize", nullptr, UmlResizeWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"isUmlAvailable", nullptr, UmlAvailableWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getUmlCapabilities", nullptr, UmlCapabilitiesWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onData", nullptr, onData, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onShutdown", nullptr, onShutdown, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sendInput", nullptr, sendInput, nullptr, nullptr, nullptr, napi_default, nullptr},

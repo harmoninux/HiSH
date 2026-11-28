@@ -46,8 +46,8 @@ void starts_from_the_worker_defaults()
     const auto &session = built->session;
     expect(session.abi_version == HISH_UML_SHELL_ABI_VERSION, "session carries the ABI version");
     expect(session.kernel_fd == -1 && session.control_fd == -1 && session.scanout_fd == -1 &&
-        session.scanout_notify_fd == -1 && session.keyboard_fd == -1 && session.mouse_fd == -1,
-        "absent descriptors are -1");
+        session.scanout_notify_fd == -1 && session.keyboard_fd == -1 && session.mouse_fd == -1 &&
+        session.touch_fd == -1, "absent descriptors are -1");
     expect(session.share_fds[0] == -1 && session.share_fds[1] == -1, "absent shares are -1");
     expect(session.diagnostics == nullptr && session.disk_path == nullptr &&
         session.readonly_disk_path == nullptr, "no disk path or diagnostics are forced");
@@ -56,23 +56,45 @@ void starts_from_the_worker_defaults()
     expect(session.host_forward_count == 0 && session.host_forwards[0][0] == '\0',
         "no host forwards by default");
     expect(session.guest_memory_bytes == 512ULL * kMib, "memory defaults to the 512 MiB window");
+    expect(session.cpu_count == 1, "cpu count defaults to one");
     expect(built->disk_name == nullptr && built->disk_directory == nullptr && built->disk_size == 0,
         "no persistent disk unless described");
 }
 
-void clamps_memory_to_the_valid_windows()
+void accepts_memory_within_the_native_window()
 {
-    const std::vector<std::pair<int, uint64_t>> cases = {
-        {0, 512 * kMib}, {256, 512 * kMib}, {512, 512 * kMib}, {513, 1024 * kMib},
-        {1024, 1024 * kMib}, {1025, 2048 * kMib}, {2048, 2048 * kMib}, {8192, 2048 * kMib},
-    };
-    for (const auto &[memory_mib, expected] : cases) {
+    const std::vector<int> valid = {512, 1024, 2048, 4096, 6144, 8192, 9215};
+    for (const int memory_mib : valid) {
         auto inputs = minimal_inputs();
         inputs.memory_mib = memory_mib;
         UmlLaunchRequest request;
         expect(request.Build(inputs) == 0, "request builds for memory " + std::to_string(memory_mib));
-        expect(request.get()->session.guest_memory_bytes == expected,
-            "memory " + std::to_string(memory_mib) + " MiB maps to " + std::to_string(expected >> 20) + " MiB");
+        expect(request.get()->session.guest_memory_bytes == static_cast<uint64_t>(memory_mib) * kMib,
+            "memory " + std::to_string(memory_mib) + " MiB reaches the session unchanged");
+    }
+    for (const int memory_mib : {0, -1, 9216, 16384}) {
+        auto inputs = minimal_inputs();
+        inputs.memory_mib = memory_mib;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL,
+            "memory " + std::to_string(memory_mib) + " MiB is refused");
+    }
+}
+
+void carries_the_session_cpu_count()
+{
+    {
+        auto inputs = minimal_inputs();
+        inputs.cpu_count = 4;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with four vCPUs");
+        expect(request.get()->session.cpu_count == 4, "the session receives its vCPU count");
+    }
+    for (const int cpu : {0, static_cast<int>(HISH_UML_MAX_CPUS) + 1}) {
+        auto inputs = minimal_inputs();
+        inputs.cpu_count = cpu;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL, "cpu count " + std::to_string(cpu) + " is refused");
     }
 }
 
@@ -122,7 +144,7 @@ void owns_the_strings_the_request_borrows()
 void describes_the_persistent_disk()
 {
     auto inputs = minimal_inputs();
-    inputs.disk_name = "hish-alpine-v1.img";
+    inputs.disk_name = "hish-alpine-test.img";
     inputs.disk_seed_fd = 21;
     inputs.disk_seed_length = 5086122;
     inputs.disk_size = 1024 * kMib;
@@ -130,10 +152,32 @@ void describes_the_persistent_disk()
     expect(request.Build(inputs) == 0, "request builds with a disk");
     const auto *built = request.get();
     expect(std::strcmp(built->disk_directory, "/data/storage/el2/base/files/vm/uml") == 0, "disk directory");
-    expect(std::strcmp(built->disk_name, "hish-alpine-v1.img") == 0, "disk name");
+    expect(std::strcmp(built->disk_name, "hish-alpine-test.img") == 0, "disk name");
     expect(built->disk_seed.fd == 21 && built->disk_seed.offset == 0 && built->disk_seed.length == 5086122,
         "seed media descriptor");
     expect(built->disk_size == 1024 * kMib, "expanded disk size");
+}
+
+void describes_a_direct_disk_image()
+{
+    auto inputs = minimal_inputs();
+    inputs.disk_path = "/data/storage/el2/base/files/vm/ubuntu.img";
+    UmlLaunchRequest request;
+    expect(request.Build(inputs) == 0, "request builds with a direct disk image");
+    const auto *built = request.get();
+    expect(built->session.disk_path != nullptr &&
+        std::strcmp(built->session.disk_path, "/data/storage/el2/base/files/vm/ubuntu.img") == 0,
+        "the direct disk path reaches the session");
+    expect(built->disk_directory == nullptr && built->disk_name == nullptr && built->disk_size == 0,
+        "a direct image carries no seed description");
+    expect(built->disk_seed.fd == -1 && built->disk_seed.length == 0, "a direct image has no seed media");
+    {
+        auto conflicting = inputs;
+        conflicting.disk_name = "hish-alpine-test.img";
+        UmlLaunchRequest conflicting_request;
+        expect(conflicting_request.Build(conflicting) == -EINVAL,
+            "a direct image and a seed disk name are mutually exclusive");
+    }
 }
 
 void places_host_forwards_in_the_session()
@@ -253,11 +297,13 @@ int main(int argc, char **argv)
         return 2;
     const std::string stubs = argv[1];
     starts_from_the_worker_defaults();
-    clamps_memory_to_the_valid_windows();
+    accepts_memory_within_the_native_window();
+    carries_the_session_cpu_count();
     places_the_shared_folders_in_slot_order();
     passes_the_read_only_hint_only_when_requested();
     owns_the_strings_the_request_borrows();
     describes_the_persistent_disk();
+    describes_a_direct_disk_image();
     places_host_forwards_in_the_session();
     carries_the_media_and_report_descriptors();
     rejects_paths_the_worker_would_reject();

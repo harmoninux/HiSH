@@ -8,6 +8,9 @@ export type NapiVmOptions = {
 export type NapiUmlOptions = {
   serialUnixSocket: string
   memory: number
+  cpu: number
+  imagePath: string
+  diskName: string
   sharedFolderDir: string
   sharedFolderReadonly: boolean
   usershareEnabled: boolean
@@ -16,11 +19,18 @@ export type NapiUmlOptions = {
   cacheDir: string
 }
 
+export type UmlCapabilities = {
+  available: boolean
+  maxCpu: number
+  maxMemoryMiB: number
+}
+
 export const startVM: (options: NapiVmOptions) => boolean;
 export const startUmlVm: (options: NapiUmlOptions) => boolean;
 export const stopUmlVm: () => boolean;
 export const umlResize: (rows: number, cols: number) => number;
 export const isUmlAvailable: () => boolean;
+export const getUmlCapabilities: () => UmlCapabilities;
 export const onData: (callback: (ArrayBuffer) => void) => void;
 export const onShutdown: (callback: () => void) => void;
 export const sendInput: (content: ArrayBuffer) => void;

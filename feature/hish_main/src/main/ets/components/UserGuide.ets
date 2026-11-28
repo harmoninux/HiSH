@@ -37,6 +37,10 @@ const blocks: GuidBlock[] = [{
     subTitle: $r('app.string.guide_image_mgmt_desc'),
     page: 'guide/05_Rootfs.html'
   }, {
+    title: $r('app.string.guide_image_build_title'),
+    subTitle: $r('app.string.guide_image_build_desc'),
+    page: 'guide/09_Image_Build.html'
+  }, {
     title: $r('app.string.guide_shared_folder_title'),
     subTitle: $r('app.string.guide_shared_folder_desc'),
     page: 'guide/06_Shared_Folder.html'

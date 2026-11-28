@@ -1,19 +1,22 @@
 import preference from '@ohos.data.preferences';
 import appOption from "../model/appOption"
 import { picker } from '@kit.CoreFileKit';
-import { defaultRootfs, RootFilesystem } from "../model/Emulator"
+import { defaultRootfs, ImageFormat, RootFilesystem } from "../model/Emulator"
 import { RepeatGrid } from "../components/RepeatGrid"
 import { common } from "@kit.AbilityKit";
 import { CustomContentDialog, LoadingDialog } from "@kit.ArkUI";
+import { hilog } from "@kit.PerformanceAnalysisKit";
 import { util } from "@kit.ArkTS";
 import copyFile from "../lib/copyFile";
 import { fileIo as fs } from '@kit.CoreFileKit'
 import readQcow2VirtualSize from '../lib/readQcow2VirtualSize';
 import { BackButton } from './BackButton';
 import napi from 'libhish_main.so';
+import { inferImageFormat, inspectImage, NativeImageInspection } from '../lib/nativeImage';
 
 interface RootfsItem {
   model: RootFilesystem
+  format: ImageFormat
   fileSize: string
   virtualSize: string
 }
@@ -37,9 +40,11 @@ export default struct RootfsManagementContent {
   @State rootfsItems: RootfsItem[] = []
   @State tempRootfsName: string = ''
   @State tempSrcUri?: string = undefined
+  @State tempFormat: ImageFormat = 'qcow2'
   @Prop specifiedBreak?: string = undefined
   @Prop toolBar: boolean = true
   @State detailInfo?: DetailInfo = undefined
+  @State nativeDetail?: NativeImageInspection = undefined
   filesDir: string = this.getUIContext().getHostContext()!!.getApplicationContext().filesDir
   actionAfterNameInput: () => Promise<void> = (): Promise<void> => this.createNewRootfs()
   rootfsNameController = new CustomDialogController({
@@ -171,7 +176,36 @@ export default struct RootfsManagementContent {
 
   @Builder
   buildDetailContent() {
-    if (this.detailInfo) {
+    if (this.nativeDetail) {
+      Scroll() {
+        Column() {
+          this.buildDetailRow($r('app.string.label_file_format'), 'raw')
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
+
+          this.buildDetailRow($r('app.string.label_image_type'), 'Native')
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
+
+          this.buildDetailRow($r('app.string.virtual_size'), this.formatSize(this.nativeDetail.virtualSize))
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
+
+          this.buildDetailRow($r('app.string.disk_size'), this.formatSize(this.nativeDetail.size))
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
+
+          this.buildDetailRow($r('app.string.label_native_partition'), $r('app.string.value_native_partition_layout'))
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
+
+          this.buildDetailRow($r('app.string.label_native_filesystem'), this.nativeDetail.filesystem || '-')
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
+
+          this.buildDetailRow($r('app.string.label_native_spec'),
+            this.nativeDetail.valid ? $r('app.string.value_native_spec_ok') : $r('app.string.value_native_spec_invalid'))
+        }
+        .width('100%')
+        .padding(16)
+      }
+      .width('100%')
+      .constraintSize({ maxHeight: 400 })
+    } else if (this.detailInfo) {
       Scroll() {
         Column() {
           // 文件格式
@@ -235,7 +269,7 @@ export default struct RootfsManagementContent {
   }
 
   @Builder
-  buildDetailRow(label: Resource | string, value: string) {
+  buildDetailRow(label: Resource | string, value: Resource | string) {
     Row() {
       Text(label)
         .fontSize(12)
@@ -324,8 +358,9 @@ export default struct RootfsManagementContent {
 
     let context = this.getUIContext().getHostContext() as common.UIAbilityContext;
 
+    const format = item.format ?? inferImageFormat(item.path) ?? 'qcow2'
     const options = new picker.DocumentSaveOptions()
-    options.newFileNames = [item.name + '.qcow2'];
+    options.newFileNames = [item.name + (format === 'raw' ? '.img' : '.qcow2')];
 
     const savePicker = new picker.DocumentViewPicker(context)
     const uris = await savePicker.save(options)
@@ -348,7 +383,14 @@ export default struct RootfsManagementContent {
   /**
    * 显示磁盘信息
    */
-  private showDiskInfo(item: RootFilesystem): void {
+  private async showDiskInfo(item: RootFilesystem): Promise<void> {
+    const format = item.format ?? inferImageFormat(item.path) ?? 'qcow2'
+    if (format === 'raw') {
+      this.detailInfo = undefined
+      this.nativeDetail = await inspectImage(item.path)
+      this.detailDialogController.open()
+      return
+    }
     try {
       const result: string = napi.getImageInfo(item.path)
       const info: Record<string, ESObject> = JSON.parse(result) as Record<string, ESObject>
@@ -366,6 +408,7 @@ export default struct RootfsManagementContent {
       const formatSpecific = info['format-specific'] as Record<string, Object> | undefined
       const qcow2Data = formatSpecific?.['data'] as Record<string, Object> | undefined
 
+      this.nativeDetail = undefined
       this.detailInfo = {
         fileFormat: info['format'] as string || 'unknown',
         virtualSize: info['virtual-size'] as number || 0,
@@ -403,17 +446,38 @@ export default struct RootfsManagementContent {
     const uri = this.tempSrcUri!!
     const name = this.tempRootfsName.trim()
     const id = util.generateRandomUUID()
+    const format = this.tempFormat
 
     const rootfsBaseDir = AppStorage.get(appOption.rootfsBaseDir) as string
-    const target = rootfsBaseDir + '/' + id + uri.substring(uri.lastIndexOf('.'))
+    const target = rootfsBaseDir + '/' + id + (format === 'raw' ? '.img' : '.qcow2')
 
     this.importProgress.open()
     try {
       await copyFile(uri, target)
+      if (format === 'raw') {
+        const inspection = await inspectImage(target)
+        if (!inspection.valid) {
+          await fs.unlink(target)
+          this.rootfsNameController.close()
+          this.promptAction.showToast({
+            message: $r('app.string.msg_native_image_invalid'),
+            duration: 3000
+          })
+          return
+        }
+      }
 
-      this.roots.push({ id, name, path: target })
+      this.roots.push({ id, name, path: target, format })
 
       await this.saveRootFilesystems();
+    } catch (e) {
+      hilog.error(0x0A00, 'HiSHImage', 'import failed: %{public}s', (e as Error).message)
+      this.rootfsNameController.close()
+      this.promptAction.showToast({
+        message: $r('app.string.msg_image_import_failed'),
+        duration: 3000
+      })
+      return
     } finally {
       this.importProgress.close()
     }
@@ -427,7 +491,7 @@ export default struct RootfsManagementContent {
 
     const i = this.roots.findIndex(it => it.id === item.id)
 
-    const updated: RootFilesystem = { id: item.id, name, path: item.path }
+    const updated: RootFilesystem = { id: item.id, name, path: item.path, format: item.format }
     this.roots[i] = updated
 
     await this.saveRootFilesystems()
@@ -453,7 +517,7 @@ export default struct RootfsManagementContent {
 
     let options = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
-    options.fileSuffixFilters = ['qcow2']
+    options.fileSuffixFilters = ['qcow2', 'img']
 
     let documentPicker = new picker.DocumentViewPicker(context);
     let uris = await documentPicker.select(options);
@@ -462,7 +526,26 @@ export default struct RootfsManagementContent {
       return
     }
 
+    // Picker URIs do not reliably support random-offset reads, so decide the
+    // type from the suffix here. Native images are validated on the copied
+    // file, where normal file I/O applies.
+    let format = inferImageFormat(uris[0])
+    if (!format) {
+      const inspection = await inspectImage(uris[0])
+      if (inspection.format !== 'unknown') {
+        format = inspection.format
+      }
+    }
+    if (!format) {
+      this.promptAction.showToast({
+        message: $r('app.string.msg_native_image_type_unknown'),
+        duration: 3000
+      })
+      return
+    }
+
     this.tempSrcUri = uris[0]
+    this.tempFormat = format
     this.tempRootfsName = ''
 
     this.actionAfterNameInput = (): Promise<void> => this.createNewRootfs()
@@ -476,16 +559,17 @@ export default struct RootfsManagementContent {
       for (let i = 0; i < this.roots.length; i++) {
         const it = this.roots[i]
         const path = it.path
+        const format = it.format ?? inferImageFormat(path) ?? 'qcow2'
         const stat = fs.statSync(path)
         const sizeString = (stat.size / (1024 * 1024)).toFixed(1) + ' MB'
-        const virtualSize = readQcow2VirtualSize(path)
+        const virtualSize = format === 'raw' ? stat.size : readQcow2VirtualSize(path)
         let virtualSizeString: string;
         if (virtualSize === undefined) {
           virtualSizeString = '-'
         } else {
           virtualSizeString = (virtualSize / (1024 * 1024 * 1024)).toFixed(1) + ' GB'
         }
-        this.rootfsItems.push({ model: it, fileSize: sizeString, virtualSize: virtualSizeString })
+        this.rootfsItems.push({ model: it, format, fileSize: sizeString, virtualSize: virtualSizeString })
       }
     }, 20)
   }
@@ -513,6 +597,14 @@ struct RootFilesystemItem {
           .ellipsisMode(EllipsisMode.END)
           .maxLines(1)
           .layoutWeight(1)
+        Text(this.value.format === 'raw'
+          ? $r('app.string.image_type_native')
+          : $r('app.string.image_type_qemu'))
+          .fontSize($r('sys.float.Body_S'))
+          .fontColor($r('sys.color.font_secondary'))
+          .backgroundColor($r('app.color.setting_block_background_2'))
+          .borderRadius(4)
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
       }
       .padding({
         left: 5,

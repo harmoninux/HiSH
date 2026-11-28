@@ -1,6 +1,6 @@
 import { cpuOptions, getCpuCount, getMemSize, memOptions } from "../lib/systemProfile"
 import napi from 'libhish_main.so'
-import { defaultEmulator, defaultRootfs, Emulator, RootFilesystem } from "../model/Emulator"
+import { Emulator, ImageFormat, RootFilesystem } from "../model/Emulator"
 import { PortMappingEdit, PortMappingItem } from "./PortMappingEdit"
 import ReactiveGrid from "./ReactiveGrid"
 import { BlockTitle, SettingBlockStyle, SettingItem } from "./SettingsBase"
@@ -10,6 +10,26 @@ import { LoadingDialog, PromptAction } from "@kit.ArkUI"
 import copyFile from "../lib/copyFile"
 import { BackButton } from "./BackButton"
 
+interface ImageChoice {
+  id: string
+  name: string
+  path: string
+  format: ImageFormat
+  builtin: boolean
+}
+
+interface UmlCapabilitiesInfo {
+  available: boolean
+  maxCpu: number
+  maxMemoryMiB: number
+}
+
+const UML_BUILTIN_IMAGE_ID = 'uml-alpine-builtin'
+
+function defaultUmlCapabilities(): UmlCapabilitiesInfo {
+  return { available: false, maxCpu: 1, maxMemoryMiB: 0 }
+}
+
 @Component
 export default struct EditEmulatorContent {
   @Require emulator: Emulator
@@ -17,10 +37,12 @@ export default struct EditEmulatorContent {
   blockStyle: SettingBlockStyle = new SettingBlockStyle()
   @State cpuOptions: SelectOption[] = []
   @State memOptions: SelectOption[] = []
-  @State engineOptions: SelectOption[] = []
   @State isCreate: boolean = true
-  @State rootFilesystemOptions: SelectOption[] = []
-  @State selectedRootfs: string = defaultRootfs.name
+  @State imageOptions: SelectOption[] = []
+  @State imageChoices: ImageChoice[] = []
+  @State selectedImageId: string = ''
+  @State selectedImageName: string = ''
+  @State umlCapabilities: UmlCapabilitiesInfo = defaultUmlCapabilities()
   @Watch('onPortMappingChanged') @State portMappingItems: PortMappingItem[] = []
   @StorageLink(appOption.emulators) emulators: Emulator[] = []
   @Prop specifiedBreak?: string = undefined
@@ -30,48 +52,136 @@ export default struct EditEmulatorContent {
   private promptAction: PromptAction = this.getUIContext().getPromptAction();
 
   aboutToAppear(): void {
-
     const cpuCount = getCpuCount()
-    this.cpuOptions = cpuOptions.filter(c => c <= cpuCount).map(c => ({ value: c.toString() } as SelectOption))
-
-    this.engineOptions = (napi.isUmlAvailable() ? ['qemu', 'uml'] : ['qemu'])
-      .map(value => ({ value } as SelectOption))
+    this.umlCapabilities = this.emulator.engine === 'uml'
+      ? napi.getUmlCapabilities() as UmlCapabilitiesInfo
+      : defaultUmlCapabilities()
+    const maxCpu = this.emulator.engine === 'uml'
+      ? Math.min(cpuCount, Math.max(1, this.umlCapabilities.maxCpu))
+      : cpuCount
+    this.cpuOptions = cpuOptions.filter(c => c <= maxCpu).map(c => ({ value: c.toString() } as SelectOption))
+    if (this.cpuOptions.length === 0) {
+      this.cpuOptions = [{ value: '1' } as SelectOption]
+    }
+    if (this.emulator.engine === 'uml') {
+      this.emulator.cpu = Math.min(this.emulator.cpu, maxCpu)
+      if (this.emulator.cpu < 1) {
+        this.emulator.cpu = 1
+      }
+    }
     this.refreshMemOptions()
-
-    this.portMappingItems =
 
     this.portMappingItems =
       this.emulator.portMapping.map(it => ({ id: util.generateRandomUUID(), model: it } as PortMappingItem))
 
     const rootfs = AppStorage.get(appOption.rootFilesystems) as RootFilesystem[]
-    this.rootFilesystemOptions = rootfs.map(it => ({ value: it.name } as SelectOption))
+    this.imageChoices = this.buildImageChoices(rootfs)
+    this.imageOptions = this.imageChoices.map(it => ({ value: it.name } as SelectOption))
+    this.selectInitialImage()
 
     const emulators = AppStorage.get(appOption.emulators) as Emulator[]
     this.isCreate = emulators.findIndex(it => it.id === this.emulator.id) < 0
   }
 
-  // UML 引擎 B1 只有实测过的 2 GiB 内内存窗口档位（设计文档裁决 3）
-  private refreshMemOptions(): void {
+  private buildImageChoices(rootfs: RootFilesystem[]): ImageChoice[] {
     if (this.emulator.engine === 'uml') {
-      this.memOptions = [512, 1024, 2048].map(c => ({ value: c.toString() } as SelectOption))
-      if (this.emulator.memory > 2048) {
-        this.emulator.memory = 2048
+      const choices: ImageChoice[] = [{
+        id: UML_BUILTIN_IMAGE_ID,
+        name: this.getResourceString('native_image_builtin') ?? 'Alpine Linux (built-in)',
+        path: '',
+        format: 'raw',
+        builtin: true
+      }]
+      rootfs
+        .filter(it => (it.format ?? this.inferFormat(it.path)) === 'raw')
+        .forEach(it => choices.push({
+          id: it.id,
+          name: it.name,
+          path: it.path,
+          format: 'raw',
+          builtin: false
+        }))
+      return choices
+    }
+    return rootfs
+      .filter(it => (it.format ?? this.inferFormat(it.path)) === 'qcow2')
+      .map((it): ImageChoice => {
+        const choice: ImageChoice = {
+          id: it.id,
+          name: it.name,
+          path: it.path,
+          format: 'qcow2',
+          builtin: false
+        }
+        return choice
+      })
+  }
+
+  private inferFormat(path: string): ImageFormat {
+    const lower = path.toLowerCase()
+    return lower.endsWith('.img') || lower.endsWith('.raw') ? 'raw' : 'qcow2'
+  }
+
+  private selectInitialImage(): void {
+    if (this.emulator.engine === 'uml' && this.emulator.rootFilesystem.length === 0) {
+      this.setInitialImage(0)
+      return
+    }
+    if (this.emulator.rootFilesystem.length > 0) {
+      const index = this.imageChoices.findIndex(it => it.path === this.emulator.rootFilesystem)
+      if (index >= 0) {
+        this.setInitialImage(index)
+      } else {
+        const path = this.emulator.rootFilesystem
+        this.selectedImageId = ''
+        this.selectedImageName = path.substring(path.lastIndexOf('/') + 1)
       }
       return
     }
+    this.setInitialImage(0)
+  }
+
+  private setInitialImage(index: number): void {
+    if (index >= 0 && index < this.imageChoices.length) {
+      this.selectedImageId = this.imageChoices[index].id
+      this.selectedImageName = this.imageChoices[index].name
+    } else {
+      this.selectedImageId = ''
+      this.selectedImageName = ''
+    }
+  }
+
+  private selectedImage(): ImageChoice | undefined {
+    return this.imageChoices.find(it => it.id === this.selectedImageId)
+  }
+
+  // Native 和 QEMU 使用同一组宿主内存档位；Native 再受运行时的地址窗口
+  // 上限约束（当前 9215 MiB，因此 12/16 GiB 不会出现在 Native 列表里）。
+  private refreshMemOptions(): void {
     const memSize = getMemSize()
+    if (this.emulator.engine === 'uml') {
+      const maxMemory = this.umlCapabilities.maxMemoryMiB > 0
+        ? this.umlCapabilities.maxMemoryMiB
+        : memSize - 1
+      const sizes = memOptions.filter(c => c <= maxMemory && c < memSize)
+      this.memOptions = sizes.map(c => ({ value: c.toString() } as SelectOption))
+      if (sizes.length === 0) {
+        this.memOptions = [{ value: this.emulator.memory.toString() } as SelectOption]
+        return
+      }
+      if (!sizes.includes(this.emulator.memory)) {
+        this.emulator.memory = sizes[sizes.length - 1]
+      }
+      return
+    }
     this.memOptions = memOptions.filter(c => c < memSize).map(c => ({ value: c.toString() } as SelectOption))
   }
 
   @Builder
-  private engineSetting() {
-    Select(this.engineOptions)
-      .width(100)
-      .value(this.emulator.engine === 'uml' ? 'uml' : 'qemu')
-      .onSelect((_i, value) => {
-        this.emulator.engine = value
-        this.refreshMemOptions()
-      })
+  private engineInfo() {
+    Text(this.emulator.engine === 'uml' ? $r('app.string.engine_native_label') : $r('app.string.engine_qemu_label'))
+      .fontSize($r('sys.float.Body_M'))
+      .fontColor($r('sys.color.font_secondary'))
   }
 
   @Builder
@@ -85,12 +195,15 @@ export default struct EditEmulatorContent {
   }
 
   @Builder
-  private rootFilesystemSetting() {
-    Select(this.rootFilesystemOptions)
+  private imageSetting() {
+    Select(this.imageOptions)
       .width(150)
-      .value(this.selectedRootfs)
-      .onSelect((_i, value) => {
-        this.selectedRootfs = value
+      .value(this.selectedImageName)
+      .onSelect((index, value) => {
+        this.selectedImageName = value
+        this.selectedImageId = index >= 0 && index < this.imageChoices.length
+          ? this.imageChoices[index].id
+          : ''
       })
   }
 
@@ -140,9 +253,9 @@ export default struct EditEmulatorContent {
       Column() {
         SettingItem({
           title: $r('app.string.setting_engine'),
-          subTitle: $r('app.string.setting_engine_desc'),
+          subTitle: $r('app.string.setting_engine_locked'),
           content: () => {
-            this.engineSetting()
+            this.engineInfo()
           }
         })
 
@@ -164,15 +277,30 @@ export default struct EditEmulatorContent {
       }
       .attributeModifier(this.blockStyle)
 
-      if (this.isCreate && this.emulator.engine !== 'uml') {
-        // UML 引擎使用内置 Alpine 种子盘，不走 qcow2 rootfs 池（设计文档「根文件系统与迁移」）
+      if (this.isCreate) {
         BlockTitle({ content: $r('app.string.setting_block_image') })
         Column() {
           SettingItem({
             title: $r('app.string.setting_block_image'),
-            subTitle: $r('app.string.setting_image_desc'),
+            subTitle: this.emulator.engine === 'uml'
+              ? $r('app.string.setting_native_image_desc')
+              : $r('app.string.setting_image_desc'),
             content: () => {
-              this.rootFilesystemSetting()
+              this.imageSetting()
+            }
+          })
+        }
+        .attributeModifier(this.blockStyle)
+      } else if (this.emulator.engine === 'uml') {
+        BlockTitle({ content: $r('app.string.setting_block_image') })
+        Column() {
+          SettingItem({
+            title: $r('app.string.setting_block_image'),
+            subTitle: $r('app.string.setting_native_image_desc'),
+            content: () => {
+              Text(this.selectedImageName)
+                .fontSize($r('sys.float.Body_M'))
+                .fontColor($r('sys.color.font_secondary'))
             }
           })
         }
@@ -188,6 +316,7 @@ export default struct EditEmulatorContent {
           })
           PortMappingEdit({
             items: this.portMappingItems,
+            maxItems: this.emulator.engine === 'uml' ? 16 : 0,
             onChanged: (value) => this.portMappingItems = value
           })
             .borderRadius(15)
@@ -211,24 +340,26 @@ export default struct EditEmulatorContent {
       }
       .attributeModifier(this.blockStyle)
 
-      BlockTitle({ content: $r('app.string.setting_advanced') })
-      Column() {
-        SettingItem({
-          title: $r('app.string.setting_init_script'),
-          subTitle: $r('app.string.setting_init_desc'),
-          content: () => {
-            this.initSetting()
-          }
-        })
-        SettingItem({
-          title: $r('app.string.setting_root_device'),
-          subTitle: $r('app.string.setting_root_desc'),
-          content: () => {
-            this.vdaSetting()
-          }
-        })
+      if (this.emulator.engine !== 'uml') {
+        BlockTitle({ content: $r('app.string.setting_advanced') })
+        Column() {
+          SettingItem({
+            title: $r('app.string.setting_init_script'),
+            subTitle: $r('app.string.setting_init_desc'),
+            content: () => {
+              this.initSetting()
+            }
+          })
+          SettingItem({
+            title: $r('app.string.setting_root_device'),
+            subTitle: $r('app.string.setting_root_desc'),
+            content: () => {
+              this.vdaSetting()
+            }
+          })
+        }
+        .attributeModifier(this.blockStyle)
       }
-      .attributeModifier(this.blockStyle)
     }
     .enabled(this.editing)
     .width('100%')
@@ -308,8 +439,16 @@ export default struct EditEmulatorContent {
       return mappingError
     }
 
-    if (this.emulator.init.length === 0) {
+    if (this.emulator.engine === 'uml' && this.portMappingItems.length > 16) {
+      return this.getResourceString('setting_port_mapping_limit')
+    }
+
+    if (this.emulator.engine !== 'uml' && this.emulator.init.length === 0) {
       return this.getResourceString('err_need_init')
+    }
+
+    if (this.isCreate && !this.selectedImage()) {
+      return this.getResourceString('err_need_image')
     }
 
     return undefined
@@ -329,13 +468,17 @@ export default struct EditEmulatorContent {
       try {
         progress.open()
         if (this.isCreate) {
-          const roots = AppStorage.get(appOption.rootFilesystems) as RootFilesystem[]
           const vmBaseDir = AppStorage.get(appOption.vmBaseDir) as string
-          const selected = roots.find(it => it.name === this.selectedRootfs)!!
-          const source = selected.path
-          const target = vmBaseDir + '/' + this.emulator.id + selected.path.substring(selected.path.lastIndexOf('.'))
-          await copyFile(source, target)
-          this.emulator.rootFilesystem = target
+          const selected = this.selectedImage()
+          if (selected && selected.builtin) {
+            // 内置 Alpine 由 worker 从种子盘展开，每台模拟器使用独立磁盘名
+            this.emulator.rootFilesystem = ''
+          } else if (selected) {
+            const target = vmBaseDir + '/' + this.emulator.id +
+              (selected.format === 'raw' ? '.img' : '.qcow2')
+            await copyFile(selected.path, target)
+            this.emulator.rootFilesystem = target
+          }
         }
 
         await this.saveEmulators()

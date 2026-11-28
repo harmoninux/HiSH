@@ -23,8 +23,9 @@ extern "C" {
 #endif
 
 /* uml-ohos runtime/session/uml_shell.h */
-#define HISH_UML_SHELL_ABI_VERSION 15
+#define HISH_UML_SHELL_ABI_VERSION 17
 #define HISH_UML_MAX_GUEST_ARGS 48
+#define HISH_UML_MAX_CPUS 16U
 #define HISH_UML_SHARE_SLOTS 2
 #define HISH_UML_MAX_HOST_FORWARDS 16U
 #define HISH_UML_MAX_HOST_FORWARD_BYTES 128U
@@ -56,8 +57,13 @@ typedef struct hish_uml_session_args {
     int scanout_notify_fd;
     uint32_t scanout_width;
     uint32_t scanout_height;
+    /* vCPUs for this session, 1..HISH_UML_MAX_CPUS. Zero keeps the worker's
+     * build-time default. */
+    uint32_t cpu_count;
     int keyboard_fd;
     int mouse_fd;
+    /* Absolute pointer; HiSH has no GUI and keeps it absent. */
+    int touch_fd;
     const char *readonly_disk_path;
     const HishUmlDiagnostics *diagnostics;
     /* Directory descriptors exposed to the guest as HostFS slots. */
@@ -65,7 +71,8 @@ typedef struct hish_uml_session_args {
     int control_fd;
     uint32_t control_port;
     uint32_t control_timeout_ms;
-    /* Guest RAM: 512 MiB, 1 GiB or 2 GiB, as a byte count. */
+    /* Guest RAM in bytes, 1 MiB-aligned. uml-ohos derives the native window
+     * from this value and rejects a size that no longer fits. */
     uint64_t guest_memory_bytes;
     /* Extra kernel boot arguments; uml-ohos rejects the ones it owns. The
      * others reach the guest: the kernel keeps them in /proc/cmdline. */

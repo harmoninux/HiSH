@@ -7,7 +7,9 @@ import { util } from '@kit.ArkTS'
 @Component
 export struct EditEmulator {
   @State emulator?: Emulator = undefined
-  private emId = (this.getUIContext().getRouter().getParams() as Record<string, string>)['id'] as string
+  private params = this.getUIContext().getRouter().getParams() as Record<string, string>
+  private emId = this.params['id'] as string
+  private engineParam = this.params['engine'] as string
 
   aboutToAppear(): void {
     const emulators = AppStorage.get(appOption.emulators) as Emulator[]
@@ -15,17 +17,18 @@ export struct EditEmulator {
 
     if (!found) {
       this.emId = util.generateRandomUUID()
+      const engine = this.engineParam === 'uml' ? 'uml' : 'qemu'
       this.emulator = {
         id: this.emId,
         name: '',
-        init: '/init',
+        init: engine === 'uml' ? '' : '/init',
         cpu: 1,
         memory: 512,
         portMapping: [],
-        rootVda: '/dev/sda',
+        rootVda: engine === 'uml' ? '' : '/dev/sda',
         rootFilesystem: '',
         sharedFolderReadonly: false,
-        engine: 'qemu'
+        engine
       }
     } else {
       this.emulator = {

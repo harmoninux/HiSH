@@ -5,7 +5,9 @@
 slice	arm64
 feature	system
 feature	network
+feature	smp
 feature	hostfs
 fragment	@kernel/ohos-ubuntu-system.config
 fragment	@kernel/ohos-ubuntu-network.config
+fragment	@kernel/ohos-smp.config
 fragment	shell.config

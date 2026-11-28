@@ -11,6 +11,7 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 | `check-artifacts.sh` | 验收：清单、主机检查、落位文件、HAP 构建与包内抽查 |
 | `kernel/shell.tsv`、`kernel/shell.config` | HiSH 内核清单：arm64、system、network、hostfs，另开 Magic SysRq |
 | `guest/alpine-init` | Alpine guest 的 PID 1 |
+| `guest/uml-init-systemd` | systemd 发行版 Native 镜像的参考入口 |
 | `guest/motd`、`guest/rc-start`、`guest/interfaces` | 登录文案、OpenRC 启动脚本、DHCP 网络配置 |
 | `guest/openrc-packages.sha256` | 固定版本的 OpenRC 包清单 |
 | `guest/build-seed-disk.sh`、`guest/alpine-arm64.sha256` | Alpine 种子盘 |
@@ -39,6 +40,8 @@ HAP 把共享 HAR 和产品模块的原生库打进同一个 `libs/arm64-v8a/`�
 | tablet、2in1 | `product/tablet` | A64 JIT | 由 `-DUML_OHOS_A64_JIT=ON` 构建，同时带 gadget 后端 |
 
 JIT worker 的引擎策略是 uml-ohos 的 `UML_OHOS_A64_ENGINE=auto`：可执行内存探测和 arena 映射成功时用 JIT，否则回落到 gadget 并在 hilog 标签 `UMLA64` 记录原因。tablet 模块声明了 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`，发布签名还需要在 Profile 的 ACL 中带同一权限；缺失时仍以 gadget 运行。两个 worker 来自同一个内核和 `vmlinux.contract`，启动合同与内核导入摘要必须一致。
+
+当前消费的 worker ABI 17 由会话传 `cpu_count`，内核清单启用 `feature smp`，两个 worker 都用 `-DUML_OHOS_SMP_KERNEL=ON` 构建；`getUmlCapabilities` 返回上限 16 核，创建页再按宿主核数过滤。guest 内存按 1 MiB 粒度传入，运行时按请求大小推导地址窗口；HiSH 的 Native 上限是 9215 MiB（9 GiB 减 1 MiB），创建页与 QEMU 共用宿主内存档位，因此 12/16 GiB 不会出现在 Native 列表里。
 
 ## 前置
 
@@ -89,8 +92,16 @@ bash deps/uml/check-artifacts.sh        # 只验收
 - **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/shared`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
 - **端口映射**：每条映射在 guest 网卡打开前注册到 SLiRP，最多 16 条，只支持 IPv4。省略地址时宿主默认 `127.0.0.1`、guest 默认 DHCP 租约 `10.0.2.15`；HiSH 为与 QEMU 对齐显式绑定 `0.0.0.0`。宿主端口被占用或低于 1024 时该条映射不生效，网络本身仍会启动。
 - **guest**：主机名 `hish`，登录 shell 从 `/root` 启动；启动前清屏并显示 uptime 与 `/etc/motd`，与 QEMU 引擎一致；OpenRC 已安装但开机不启动，`rc-start` 启动，和 QEMU 相同；`/etc/apk/repositories` 指向阿里云镜像。
-- **内存**：{512, 1024, 2048} MiB 三档。
+- **内存**：按 1 MiB 粒度传入，uml-ohos 按请求大小推导 `DeviceNativeKernelGeometry`。HiSH 的 Native 上限是 9215 MiB（48–62 GiB 窗口，扣除 4 GiB 辅助上限和 1 GiB+44 KiB 固定保留）；16 GiB 放不下。创建页复用 QEMU 的宿主档位，因此 Native 列表最多到 8 GiB。
 - **磁盘**：种子盘首次展开为 1 GiB 稀疏镜像，之后复用。
+
+## Native 镜像规范 v1
+
+`engine=uml` 的自定义镜像为 raw 磁盘：GPT、唯一 Linux 分区（起始 LBA 2048）、ext4，aarch64 用户空间。启动 ramdisk 以 `/dev/ubda1` 为根，入口固定为镜像内的 `/usr/local/sbin/uml-init`。
+
+`uml-init` 负责挂载 `/dev/pts`、`/tmp`、HostFS 槽位 0/1，读取 `hish_shared_ro=1`，在 `/dev/hvc0` 输出 `[HiSH] Guest ready`，然后启动登录 shell 或 `exec /sbin/init`。使用 systemd 的发行版可参考 `guest/uml-init-systemd`；Alpine 种子盘使用 `guest/alpine-init`。
+
+v1 只接受未压缩的 `.img`。应用内的镜像管理会校验 GPT/ext4 布局；入口是否存在由 guest 启动日志报告。用户指南“镜像制作”页面包含 Ubuntu Base 的完整制作步骤。
 
 ## 待真机验证
 
@@ -104,5 +115,6 @@ bash deps/uml/check-artifacts.sh        # 只验收
 
 ## 已知限制
 
-- UML 引擎单 vCPU、无 GUI；端口映射两个引擎都支持，UML 限 16 条、仅 IPv4。内核未启用 SMP，JIT 因此是单执行器；uml-ohos 已支持 SMP JIT，HiSH 的内核清单仍需加 `feature smp` 才能使用。
+- UML 引擎支持 1–16 个 vCPU，无 GUI；端口映射两个引擎都支持，UML 限 16 条、仅 IPv4。内核和两个 worker 都已启用 SMP，JIT 按会话 CPU 数分配执行器。
+- tablet/2in1 的 A64 JIT worker 不执行 AArch32 guest 代码；Native 镜像要求 aarch64 用户空间。运行 32 位 ARM 程序时 JIT 会话会结束，phone 的 gadget worker 不在此限制内。
 - x86_64 abi 不含 worker，`isUmlAvailable()` 在模拟器上返回 false。

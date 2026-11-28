@@ -1739,6 +1739,114 @@
     {
       "name": "setting_engine_desc",
       "value": "选择模拟引擎"
+    },
+    {
+      "name": "engine_qemu_label",
+      "value": "QEMU（旧版）"
+    },
+    {
+      "name": "engine_native_label",
+      "value": "Native（新版）"
+    },
+    {
+      "name": "engine_select_title",
+      "value": "选择引擎"
+    },
+    {
+      "name": "engine_select_content",
+      "value": "创建后不可更改。Native 使用新版 .img 镜像，仅提供终端；QEMU 使用 qcow2 镜像。"
+    },
+    {
+      "name": "engine_select_content_qemu_only",
+      "value": "当前安装包仅提供 QEMU 引擎。"
+    },
+    {
+      "name": "setting_engine_locked",
+      "value": "创建后不可更改"
+    },
+    {
+      "name": "setting_native_image_desc",
+      "value": "内置 Alpine 或导入的 Native .img 镜像"
+    },
+    {
+      "name": "native_image_builtin",
+      "value": "Alpine Linux（内置）"
+    },
+    {
+      "name": "err_need_image",
+      "value": "请选择镜像"
+    },
+    {
+      "name": "setting_port_mapping_limit",
+      "value": "Native 引擎最多支持 16 条端口映射。"
+    },
+    {
+      "name": "msg_port_mapping_limit",
+      "value": "已达 16 条上限"
+    },
+    {
+      "name": "image_type_qemu",
+      "value": "旧版 · QEMU"
+    },
+    {
+      "name": "image_type_native",
+      "value": "新版 · Native"
+    },
+    {
+      "name": "label_image_type",
+      "value": "镜像类型"
+    },
+    {
+      "name": "label_native_partition",
+      "value": "分区"
+    },
+    {
+      "name": "label_native_filesystem",
+      "value": "文件系统"
+    },
+    {
+      "name": "label_native_spec",
+      "value": "镜像规范"
+    },
+    {
+      "name": "value_native_partition_layout",
+      "value": "GPT，1 个 Linux 分区，起始 LBA 2048"
+    },
+    {
+      "name": "value_native_spec_ok",
+      "value": "符合 Native v1 规范"
+    },
+    {
+      "name": "value_native_spec_invalid",
+      "value": "不是有效的 Native 镜像"
+    },
+    {
+      "name": "msg_native_image_invalid",
+      "value": "所选文件不是有效的 Native 镜像。"
+    },
+    {
+      "name": "msg_native_image_type_unknown",
+      "value": "不支持的镜像格式。"
+    },
+    {
+      "name": "msg_image_import_failed",
+      "value": "导入镜像失败，请检查可用存储空间后重试。"
+    },
+    {
+      "name": "msg_native_snapshot_unsupported",
+      "value": "Native 引擎不支持快照和镜像优化。"
+    },
+    {
+      "name": "msg_native_builtin_disk_missing",
+      "value": "请先启动一次模拟器，再导出内置磁盘。"
+    },
+    {
+      "name": "guide_image_build_title",
+      "value": "镜像制作"
+    },
+    {
+      "name": "guide_image_build_desc",
+      "value": "制作 Ubuntu 等 Native 引擎镜像"
     }
   ]
 }

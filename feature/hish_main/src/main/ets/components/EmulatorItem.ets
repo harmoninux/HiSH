@@ -3,6 +3,7 @@ import readQcow2VirtualSize from '../lib/readQcow2VirtualSize';
 import appOption from '../model/appOption';
 import { util } from '@kit.ArkTS';
 import { ImmersiveButtonModifier } from '../lib/immersiveButton';
+import { fileIo as fs } from '@kit.CoreFileKit';
 
 @Component
 export default struct EmulatorItem {
@@ -22,9 +23,27 @@ export default struct EmulatorItem {
   immersiveButton: ImmersiveButtonModifier = new ImmersiveButtonModifier()
 
   aboutToAppear(): void {
-    const rootfsPath = this.emulator.rootFilesystem
-    const virtualSize = readQcow2VirtualSize(rootfsPath)
-    this.storageSize = virtualSize / (1024 * 1024 * 1024)
+    this.storageSize = this.diskBytes()
+  }
+
+  private diskBytes(): number {
+    if (this.emulator.engine === 'uml') {
+      if (this.emulator.rootFilesystem.length > 0) {
+        try {
+          return fs.statSync(this.emulator.rootFilesystem).size
+        } catch (e) {
+          return 0
+        }
+      }
+      const builtin = this.filesDir + '/vm/uml/hish-alpine-' + this.emulator.id + '.img'
+      try {
+        return fs.statSync(builtin).size
+      } catch (e) {
+        // 内置盘在首次启动后生成，未生成时按种子盘大小显示
+        return 1024 * 1024 * 1024
+      }
+    }
+    return readQcow2VirtualSize(this.emulator.rootFilesystem)
   }
 
   build() {
@@ -36,6 +55,15 @@ export default struct EmulatorItem {
           .ellipsisMode(EllipsisMode.END)
           .maxLines(1)
           .layoutWeight(1)
+        Text(this.emulator.engine === 'uml'
+          ? $r('app.string.engine_native_label')
+          : $r('app.string.engine_qemu_label'))
+          .fontSize($r('sys.float.Body_S'))
+          .fontColor($r('sys.color.font_secondary'))
+          .backgroundColor($r('app.color.setting_block_background_2'))
+          .borderRadius(4)
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .margin({ right: 6 })
         if (this.isRunning) {
           Text($r('app.string.status_running'))
             .fontSize($r('sys.float.Body_M'))
@@ -51,22 +79,26 @@ export default struct EmulatorItem {
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onShutdown(this.emulator))
             .height(20)
-          Button($r('app.string.btn_image_management'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
-            .attributeModifier(this.immersiveButton)
-            .fontSize($r('sys.float.Body_M'))
-            .onClick(() => this.onImageManage(this.emulator))
-            .height(20)
+          if (this.emulator.engine !== 'uml') {
+            Button($r('app.string.btn_image_management'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
+              .attributeModifier(this.immersiveButton)
+              .fontSize($r('sys.float.Body_M'))
+              .onClick(() => this.onImageManage(this.emulator))
+              .height(20)
+          }
         } else {
           Button($r('app.string.btn_run'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
             .attributeModifier(this.immersiveButton)
             .fontSize($r('sys.float.Body_M'))
             .onClick(() => this.onStart(this.emulator))
             .height(20)
-          Button($r('app.string.btn_image_management'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
-            .attributeModifier(this.immersiveButton)
-            .fontSize($r('sys.float.Body_M'))
-            .onClick(() => this.onImageManage(this.emulator))
-            .height(20)
+          if (this.emulator.engine !== 'uml') {
+            Button($r('app.string.btn_image_management'), { buttonStyle: ButtonStyleMode.TEXTUAL, controlSize: ControlSize.SMALL })
+              .attributeModifier(this.immersiveButton)
+              .fontSize($r('sys.float.Body_M'))
+              .onClick(() => this.onImageManage(this.emulator))
+              .height(20)
+          }
         }
       }
       .padding({
@@ -93,7 +125,7 @@ export default struct EmulatorItem {
         .layoutWeight(1)
 
         Column() {
-          Text(this.storageSize.toFixed(1) + ' GB')
+          Text((this.storageSize / (1024 * 1024 * 1024)).toFixed(1) + ' GB')
             .fontSize($r('sys.float.Body_M'))
             .fontColor($r('sys.color.font_primary'))
           Text($r('app.string.label_virtual_disk')).fontSize($r('sys.float.Body_S')).fontColor($r('sys.color.font_tertiary'))
