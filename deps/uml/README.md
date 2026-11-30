@@ -100,7 +100,7 @@ bash deps/uml/check-artifacts.sh        # 只验收
 
 `engine=uml` 的自定义镜像为 raw 磁盘：GPT、唯一 Linux 分区（起始 LBA 2048）、ext4，aarch64 用户空间。内核以 `/dev/ubda1` 为根直接启动，执行镜像内的 `/init`；不经过 initramfs。
 
-`/init` 负责挂载 devtmpfs、proc、sys、`/dev/pts`、`/tmp`、HostFS 槽位 0/1，读取 `hish_shared_ro=1`，在 `/dev/hvc0` 输出 `[HiSH] Guest ready`，然后启动登录 shell 或 `exec /sbin/init`。使用 systemd 的发行版可参考 `guest/init-systemd`；Alpine 种子盘使用 `guest/alpine-init`。
+`/init` 负责挂载 devtmpfs、proc、sys、`/dev/pts`、HostFS 槽位 0/1，读取 `hish_shared_ro=1`，在 `/dev/hvc0` 输出 `[HiSH] Guest ready`，然后启动登录 shell 或 `exec /sbin/init`。`/tmp` 位于根文件系统，启动时清空；tmpfs 默认上限是内存的一半，512 MiB 内存的 guest 只有约 245 MiB，解压大包会报 `No space left on device`。使用 systemd 的发行版可参考 `guest/init-systemd`；Alpine 种子盘使用 `guest/alpine-init`。
 
 v1 只接受未压缩的 `.img`。应用内的镜像管理会校验 GPT/ext4 布局；入口是否存在由 guest 启动日志报告。用户指南“镜像制作”页面包含 Ubuntu Base 的完整制作步骤。
 

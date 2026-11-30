@@ -18,9 +18,13 @@ mkdir -p /dev /proc /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
-mkdir -p /dev/pts /mnt/shared /mnt/usershare
+# /tmp stays on the root filesystem: a tmpfs is capped at half of the guest
+# RAM, too small for package installers that unpack large archives (opencode's
+# arm64 binary alone is about 258 MiB).
+mkdir -p /dev/pts /tmp /mnt/shared /mnt/usershare
+chmod 1777 /tmp
+find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
 mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2>/dev/null || true
-mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2>/dev/null || true
 
 shared_options=hostfs=0,nodev,nosuid
 for parameter in $(cat /proc/cmdline); do

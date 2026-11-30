@@ -326,7 +326,9 @@ def shell_exit_ends_the_session(init_script, busybox, qemu, alpine_root):
 
 def mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root):
     """A direct root boot leaves /dev, /proc and /sys to PID 1. They must be
-    mounted before the HostFS slots and before the script reads /proc/cmdline."""
+    mounted before the HostFS slots and before the script reads /proc/cmdline.
+    /tmp stays on the root filesystem: a tmpfs is capped at half of the guest
+    RAM, too small for package installers that unpack large archives."""
     required = [("devtmpfs", "/dev"), ("proc", "/proc"), ("sysfs", "/sys")]
     with Guest(init_script, busybox, qemu, alpine_root) as guest:
         if not guest.login_prompt():
@@ -339,6 +341,9 @@ def mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root):
             if "-t" in words and words[words.index("-t") + 1] == fstype and target in words:
                 return index
         return None
+
+    if index_of("tmpfs", "/tmp") is not None:
+        return fail("the guest mounts a tmpfs on /tmp; keep /tmp on the root filesystem")
 
     hostfs = next((index for index, words in enumerate(calls) if "/mnt/shared" in words), None)
     for fstype, target in required:
