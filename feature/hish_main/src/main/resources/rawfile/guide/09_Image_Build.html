@@ -96,13 +96,14 @@
     <ol>
         <li>设置 <code>PATH</code>、<code>HOME</code>、<code>TERM</code>。</li>
         <li>挂载 <code>devtmpfs</code>、<code>proc</code>、<code>sysfs</code>；内核不会替 PID 1 挂载这三个文件系统。</li>
-        <li>挂载 <code>/dev/pts</code> 和 <code>/tmp</code>。</li>
+        <li>挂载 <code>/dev/pts</code>；<code>/tmp</code> 放在根文件系统上，启动时清空。</li>
         <li>把 HostFS 槽位 0 挂到 <code>/mnt/shared</code>，槽位 1 挂到 <code>/mnt/usershare</code>。</li>
         <li>读取 <code>/proc/cmdline</code> 中的 <code>hish_shared_ro=1</code>，给槽位 0 加 <code>ro</code>。</li>
         <li>启动 <code>eth0</code> 并获取 DHCP。</li>
         <li>向 <code>/dev/hvc0</code> 输出 <code>[HiSH] Guest ready</code>。</li>
         <li>启动交互 shell，或 <code>exec /sbin/init</code> 交给发行版 init。</li>
     </ol>
+    <p>不要把 <code>/tmp</code> 挂成 tmpfs。tmpfs 默认上限是内存的一半，默认 512 MiB 内存的 guest 只有约 245 MiB；opencode 的 arm64 包解压后约 258 MiB，解压时会报 <code>No space left on device</code>。根分区有 128 GiB，放在根文件系统上不受这个限制。</p>
     <p>高级设置里的 init 默认是 <code>/init</code>，可以改成镜像内的其他绝对路径。</p>
 
     <h3>内置镜像</h3>
@@ -175,9 +176,11 @@ mkdir -p /dev /proc /sys
 mount -t devtmpfs devtmpfs /dev 2&gt;/dev/null || true
 mount -t proc proc /proc 2&gt;/dev/null || true
 mount -t sysfs sysfs /sys 2&gt;/dev/null || true
-mkdir -p /dev/pts /mnt/shared /mnt/usershare
+# /tmp 放在根文件系统上；tmpfs 只有内存的一半，装大包会不够。
+mkdir -p /dev/pts /tmp /mnt/shared /mnt/usershare
+chmod 1777 /tmp
+find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2&gt;/dev/null || true
 mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2&gt;/dev/null || true
-mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2&gt;/dev/null || true
 
 shared_options=hostfs=0,nodev,nosuid
 for parameter in $(cat /proc/cmdline); do
@@ -207,6 +210,7 @@ sudo losetup -d "$LOOP"</code></pre>
         <li>内核输出 <code>Kernel panic - not syncing: No working init found</code> 表示根分区挂载成功但 <code>/init</code> 不存在或不可执行。</li>
         <li>内核没有找到根分区时，检查 GPT 分区是否从 LBA 2048 开始、文件系统是否为 ext4、分区是否为 <code>/dev/ubda1</code>。</li>
         <li>出现 <code>[HiSH] Mount failed: /dev</code> 或 <code>/proc</code> 表示 init 中的文件系统挂载失败。</li>
+        <li>出现 <code>tar: write error: No space left on device</code> 而根分区仍有空间时，检查 <code>/tmp</code> 是否挂成了 tmpfs；tmpfs 默认只有内存的一半。</li>
         <li>没有登录提示时检查 <code>serial-getty@hvc0</code> 是否启用。</li>
         <li>没有网络时检查 <code>eth0</code> 是否存在，以及 <code>systemd-networkd</code> 是否运行。</li>
         <li><code>/mnt/shared</code> 为空时检查 <code>/init</code> 中的 hostfs 挂载输出。</li>

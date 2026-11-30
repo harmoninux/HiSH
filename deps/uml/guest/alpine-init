@@ -76,9 +76,15 @@ mkdir -p /dev/pts /mnt/shared /mnt/usershare /root
 if [ "$$" = 1 ]; then
     hostname -F /etc/hostname 2>/dev/null || hostname hish
 fi
-# Scratch space and pseudo-terminal slaves never reach the persistent disk.
+# /run stays a tmpfs; /tmp lives on the root filesystem. A tmpfs defaults to
+# half of the guest RAM (about 245 MiB with the default 512 MiB), and package
+# installers unpack archives larger than that: opencode's arm64 binary alone is
+# about 258 MiB. Clear /tmp at boot so it still starts empty.
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run || echo '[HiSH] Mount failed: /run' >&2
-mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp || echo '[HiSH] Mount failed: /tmp' >&2
+if [ "$$" = 1 ]; then
+    mkdir -p /tmp && chmod 1777 /tmp || echo '[HiSH] /tmp unavailable' >&2
+    find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+fi
 mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts || echo '[HiSH] Mount failed: /dev/pts' >&2
 shared_options=hostfs=0,nodev,nosuid
 for parameter in $(cat /proc/cmdline); do
