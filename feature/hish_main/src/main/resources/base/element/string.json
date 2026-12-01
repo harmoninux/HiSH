@@ -1866,7 +1866,7 @@
     },
     {
       "name": "guide_image_build_desc",
-      "value": "Build your own User mode images, such as Ubuntu"
+      "value": "Build a User mode image from Alpine"
     },
     {
       "name": "issues_feedback",
