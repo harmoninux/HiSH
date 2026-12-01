@@ -53,9 +53,9 @@
 <body>
 <div class="markdown-body">
     <h1>镜像制作</h1>
-    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像使用镜像自身的大小。本指南说明 User mode 镜像标准，并以 Ubuntu Base arm64 为例制作一个可以导入 HiSH 的镜像。</p>
+    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像按文件大小占用。本指南说明 User mode 镜像标准，并以 Alpine minirootfs 为例，制作一个可以导入 HiSH 的镜像。</p>
 
-    <h2>新旧镜像的区别</h2>
+    <h2>QEMU 与 User mode 镜像的区别</h2>
     <table>
         <tr><th>项目</th><th>QEMU 镜像</th><th>User mode 镜像</th></tr>
         <tr><td>文件格式</td><td>qcow2</td><td>raw，扩展名 <code>.img</code></td></tr>
@@ -66,153 +66,231 @@
     </table>
 
     <h2>User mode 镜像标准</h2>
-    <p>HiSH 对 User mode 引擎使用的镜像定义以下标准。导入时按此标准校验，不符合标准的镜像不能用于 User mode 引擎。</p>
+    <p>HiSH 对 User mode 引擎使用的镜像定义以下标准。导入时只校验磁盘布局和文件系统；aarch64 用户空间和 <code>/init</code> 是否可用，要到启动时才能确认。</p>
 
     <h3>磁盘与文件系统</h3>
     <ul>
-        <li>文件：raw 磁盘镜像，扩展名 <code>.img</code>，大小按 512 字节对齐，建议 1–8 GiB。</li>
+        <li>文件：raw 磁盘镜像，扩展名 <code>.img</code>，文件大小为 512 字节的整数倍。</li>
         <li>分区表：GPT，唯一一个 Linux 文件系统分区，起始 LBA 2048；分区结束位置位于 GPT 可用范围内，磁盘末尾保留备份 GPT。</li>
         <li>文件系统：ext4。</li>
     </ul>
+    <p>应用内不提供扩容，镜像大小在制作时确定。</p>
 
     <h3>系统与启动入口</h3>
     <ul>
         <li>架构：aarch64 用户空间。</li>
         <li>启动入口：<code>/init</code>，权限 0755，作为 PID 1 运行。</li>
     </ul>
-    <p>启动时 HiSH 将镜像作为 <code>ubd0d=</code> 挂到 <code>/dev/ubda</code>，内核以读写方式把 <code>/dev/ubda1</code> 挂为根，直接执行 <code>/init</code>，不经过 initramfs。</p>
+    <p>启动时，HiSH 用 <code>ubd0d=</code> 把镜像挂到 <code>/dev/ubda</code>，内核以读写方式把 <code>/dev/ubda1</code> 挂为根，直接执行 <code>/init</code>，不经过 initramfs。</p>
 
     <h3>校验规则</h3>
     <ul>
         <li>检查 GPT 签名、分区表项数量、分区类型和起始 LBA。</li>
         <li>检查分区内的 ext4 超级块。</li>
-        <li>不支持 qcow2、多分区、LVM、btrfs、x86 根文件系统。</li>
+        <li>User mode 引擎不接受 qcow2。导入校验会拒绝多分区、LVM 和 btrfs 镜像；x86 用户空间能通过布局校验，启动时无法执行。</li>
         <li>只导入未压缩的 <code>.img</code>，传输时可以用 gzip 压缩，导入前先解压。</li>
     </ul>
-    <p>镜像导入后复制到应用目录；创建模拟器时再复制一份，作为该模拟器的可写磁盘。</p>
+    <p>镜像导入后会复制到应用目录；创建模拟器时再复制一份，作为该模拟器的可写磁盘。导入的镜像占一份空间，每台使用它的模拟器再占一份，大小都按镜像文件计算。</p>
 
-    <h3>guest init 契约</h3>
-    <p>该脚本是内核启动的第一个进程，负责 HiSH 与 guest 之间的公共初始化：</p>
+    <h3>guest 启动契约</h3>
+    <p>内核启动的第一个进程是镜像内的 <code>/init</code>。它负责 HiSH 与 guest 之间的公共初始化，可以直接启动 shell，也可以交给发行版 init：</p>
     <ol>
         <li>设置 <code>PATH</code>、<code>HOME</code>、<code>TERM</code>。</li>
         <li>挂载 <code>devtmpfs</code>、<code>proc</code>、<code>sysfs</code>；内核不会替 PID 1 挂载这三个文件系统。</li>
         <li>挂载 <code>/dev/pts</code>；<code>/tmp</code> 放在根文件系统上，启动时清空。</li>
         <li>把 HostFS 槽位 0 挂到 <code>/mnt/shared</code>，槽位 1 挂到 <code>/mnt/usershare</code>。</li>
         <li>读取 <code>/proc/cmdline</code> 中的 <code>hish_shared_ro=1</code>，给槽位 0 加 <code>ro</code>。</li>
-        <li>启动 <code>eth0</code> 并获取 DHCP。</li>
+        <li>启动 <code>eth0</code> 并取得 DHCP 租约。Alpine init 直接运行 <code>udhcpc</code>；systemd 发行版通常交给 <code>systemd-networkd</code> 等网络服务。</li>
         <li>向 <code>/dev/hvc0</code> 输出 <code>[HiSH] Guest ready</code>。</li>
         <li>启动交互 shell，或 <code>exec /sbin/init</code> 交给发行版 init。</li>
+        <li>处理关机请求。busybox 的 <code>poweroff</code>、<code>halt</code>、<code>reboot</code> 分别向 PID 1 发送 <code>USR2</code>、<code>USR1</code>、<code>TERM</code>；PID 1 结束 shell，执行 <code>sync</code>，把根文件系统重新挂为只读，然后关机或重启。</li>
     </ol>
-    <p>不要把 <code>/tmp</code> 挂成 tmpfs。tmpfs 默认上限是内存的一半，默认 512 MiB 内存的 guest 只有约 245 MiB；opencode 的 arm64 包解压后约 258 MiB，解压时会报 <code>No space left on device</code>。根分区有 128 GiB，放在根文件系统上不受这个限制。</p>
+    <p>不要把 <code>/tmp</code> 挂成 tmpfs。tmpfs 的默认上限是内存的一半，512 MiB 内存的 guest 只有约 245 MiB；部分开发工具的单文件包解压后超过 250 MiB，会报 <code>No space left on device</code>。<code>/tmp</code> 放在根文件系统上时，可用空间由镜像大小决定（内置盘为 128 GiB），不受内存上限约束。systemd 发行版如果启用了 <code>tmp.mount</code>，需要一并禁用。</p>
     <p>高级设置里的 init 默认是 <code>/init</code>，可以改成镜像内的其他绝对路径。</p>
 
     <h3>内置镜像</h3>
-    <p>User mode 内置 Alpine 遵循同一标准：128 GiB 稀疏 raw 镜像，GPT 单分区，ext4 文件系统，<code>/init</code> 作为 PID 1。它由应用资源中的种子盘在首次启动时展开为每模拟器独立的磁盘，在镜像管理中只读显示，不能删除、重命名或导出。</p>
+    <p>User mode 内置 Alpine 遵循同一标准：128 GiB 稀疏 raw 镜像，GPT 单分区，ext4 文件系统，<code>/init</code> 作为 PID 1。首次启动时，应用会为每台模拟器生成一份独立的可写磁盘；内置镜像在镜像管理中只读显示，不能删除、重命名或导出。</p>
 
-    <h2>制作 Ubuntu Base 镜像</h2>
-    <p>以下命令在 x86_64 Linux 主机上执行，生成 aarch64 镜像。以 Ubuntu Base 24.04 arm64 为例，实际文件名以 Ubuntu 发布页为准。</p>
+    <h2>制作 Alpine 镜像</h2>
+    <p>以下命令在 x86_64 Linux 主机上执行，用于生成 aarch64 镜像。示例使用 Alpine minirootfs；内置镜像也基于 Alpine，两者采用相同的磁盘布局和 <code>/init</code>。下面的步骤和脚本已经完整，照着做即可得到可导入的镜像。</p>
 
     <h3>1. 准备</h3>
-    <pre><code>sudo apt install -y qemu-user-static e2fsprogs util-linux curl
-curl -LO https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.1-base-arm64.tar.gz</code></pre>
+    <pre><code># 按主机的包管理器安装 e2fsprogs、util-linux、curl、tar、gzip。
+sudo apt install -y e2fsprogs util-linux curl tar gzip
+curl -LO https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz
+echo '4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de  alpine-minirootfs-3.24.4-aarch64.tar.gz' | sha256sum -c</code></pre>
+    <p>示例固定使用 3.24.4；换用其他版本时，同时替换下载地址、tarball 文件名和校验值。</p>
 
     <h3>2. 创建 GPT + ext4 磁盘</h3>
-    <pre><code>truncate -s 4G ubuntu-24.04-arm64.img
+    <pre><code># 示例大小，按实际需要修改。
+truncate -s 4G alpine-3.24-arm64.img
 
-sudo sfdisk ubuntu-24.04-arm64.img &lt;&lt;'EOF'
+sudo sfdisk alpine-3.24-arm64.img &lt;&lt;'EOF'
 label: gpt
 start=2048, type=linux
 EOF
 
-LOOP=$(sudo losetup --find --show --partscan ubuntu-24.04-arm64.img)
-sudo mkfs.ext4 -q -F -m 0 -L ubuntu "$LOOP"p1
+LOOP=$(sudo losetup --find --show --partscan alpine-3.24-arm64.img)
+sudo mkfs.ext4 -q -F -m 0 -L alpine "$LOOP"p1
 sudo mkdir -p /mnt/hish-root
 sudo mount "$LOOP"p1 /mnt/hish-root
-sudo tar -xpf ubuntu-base-24.04.1-base-arm64.tar.gz -C /mnt/hish-root
-sudo cp /usr/bin/qemu-aarch64-static /mnt/hish-root/usr/bin/</code></pre>
+sudo tar -xpf alpine-minirootfs-3.24.4-aarch64.tar.gz -C /mnt/hish-root
+sudo sh -c 'echo hish &gt; /mnt/hish-root/etc/hostname'</code></pre>
 
-    <h3>3. 进入 chroot 配置系统</h3>
-    <pre><code>sudo chroot /mnt/hish-root /bin/bash</code></pre>
-
-    <p>在 chroot 内执行：</p>
-    <pre><code>export DEBIAN_FRONTEND=noninteractive
-echo hish &gt; /etc/hostname
-
-# 串口登录：hvc0 自动登录 root。仅用于本地开发镜像。
-mkdir -p /etc/systemd/system/serial-getty@hvc0.service.d
-cat &gt; /etc/systemd/system/serial-getty@hvc0.service.d/autologin.conf &lt;&lt;'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
-Environment=TERM=xterm-256color
-EOF
-
-systemctl enable serial-getty@hvc0.service
-systemctl enable systemd-networkd.service
-
-# DHCP。SLiRP 的 DHCP 会提供 10.0.2.15 和 DNS。
-cat &gt; /etc/systemd/network/20-eth0.network &lt;&lt;'EOF'
-[Match]
-Name=eth0
-[Network]
-DHCP=yes
-EOF
-
-# 如果镜像里没有 systemd-resolved，直接写 SLiRP 的 DNS。
-systemctl enable systemd-resolved.service 2&gt;/dev/null || \
-    printf 'nameserver 10.0.2.3\n' &gt; /etc/resolv.conf
-
-mkdir -p /mnt/shared /mnt/usershare</code></pre>
-
-    <h3>4. 安装 /init</h3>
-    <p>把下面的脚本写到 <code>/init</code>，并设置可执行权限。Ubuntu 使用 systemd，因此脚本完成文件系统和 HostFS 挂载后执行 <code>/sbin/init</code>。</p>
-    <pre><code>cat &gt; /init &lt;&lt;'EOF'
+    <h3>3. 安装 /init</h3>
+    <p>下面的脚本可直接作为镜像的 <code>/init</code>。它挂载 API 文件系统和 HostFS，启动 DHCP，在 <code>/dev/hvc0</code> 上启动登录 shell，并在收到 poweroff、halt 或 reboot 请求时结束 guest。</p>
+    <pre><code>sudo tee /mnt/hish-root/init >/dev/null &lt;&lt;'EOF'
 #!/bin/sh
+# HiSH guest entry: PID 1 of the Alpine guest. The image ships this file
+# as /init. The kernel mounts the persistent disk as the root and executes it
+# directly, so this script mounts devtmpfs, proc and sys before it uses them.
+#
+# The login shell is a background job so that PID 1 sits in `wait` and runs
+# its traps at once. busybox poweroff, halt and reboot (without -f) only
+# signal PID 1: USR2, USR1 and TERM. A signal that lands while PID 1 runs a
+# foreground command is not handled until that command exits, which for an
+# interactive shell means never.
+#
+# HostFS slots: 0 is the HiSH shared folder (/mnt/shared), 1 the 2in1
+# usershare (/mnt/usershare). A mount selects its slot with hostfs=&lt;n&gt;. For a
+# shared folder the user marked read-only the launcher adds hish_shared_ro=1
+# to the kernel command line. A slot the host did not hand over fails to mount
+# and prints a marker; the session starts without it.
+
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
 export TERM=xterm-256color
 
-mkdir -p /dev /proc /sys
-mount -t devtmpfs devtmpfs /dev 2&gt;/dev/null || true
-mount -t proc proc /proc 2&gt;/dev/null || true
-mount -t sysfs sysfs /sys 2&gt;/dev/null || true
-# /tmp 放在根文件系统上；tmpfs 只有内存的一半，装大包会不够。
-mkdir -p /dev/pts /tmp /mnt/shared /mnt/usershare
-chmod 1777 /tmp
-find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2&gt;/dev/null || true
-mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2&gt;/dev/null || true
+console=/dev/hvc0
+shell_pid=
+request=
 
+# Sync, make the root read-only and end the kernel. $1 is the final action.
+finish()
+{
+    if [ -n "$shell_pid" ]; then
+        # The login shell leads its own session; take the whole group.
+        /bin/busybox kill -KILL -- "-$shell_pid" 2&gt;/dev/null
+    fi
+    sync
+    mount -o remount,ro / || echo '[HiSH] Root not read-only' &gt;&amp;2
+    case "$1" in
+        reboot) /bin/busybox reboot -f ;;
+        *) /bin/busybox poweroff -f ;;
+    esac
+    # The kernel is still alive: PID 1 must not exit (that would panic).
+    while :; do
+        sleep 5
+        sync
+    done
+}
+
+on_poweroff()
+{
+    request=poweroff
+}
+
+on_halt()
+{
+    request=poweroff
+}
+
+on_reboot()
+{
+    request=reboot
+}
+
+trap on_poweroff USR2
+trap on_halt USR1
+trap on_reboot TERM
+
+# Direct root boot leaves the API filesystems to PID 1. The kernel only creates
+# /dev/hvc0 once devtmpfs is mounted.
+mkdir -p /dev /proc /sys /run
+mount -t devtmpfs devtmpfs /dev || echo '[HiSH] Mount failed: /dev' &gt;&amp;2
+mount -t proc proc /proc || echo '[HiSH] Mount failed: /proc' &gt;&amp;2
+mount -t sysfs sysfs /sys || echo '[HiSH] Mount failed: /sys' &gt;&amp;2
+mkdir -p /dev/pts /mnt/shared /mnt/usershare /root
+# The kernel does not apply the disk's name; only PID 1 can set it.
+if [ "$$" = 1 ]; then
+    hostname -F /etc/hostname 2&gt;/dev/null || hostname hish
+fi
+# /run stays a tmpfs; /tmp lives on the root filesystem. A tmpfs defaults to
+# half of the guest RAM (about 245 MiB with the default 512 MiB), and package
+# installers can unpack archives larger than that: a single arm64 binary can be
+# about 258 MiB. Clear /tmp at boot; only PID 1 does this.
+mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run || echo '[HiSH] Mount failed: /run' &gt;&amp;2
+if [ "$$" = 1 ]; then
+    mkdir -p /tmp &amp;&amp; chmod 1777 /tmp || echo '[HiSH] /tmp unavailable' &gt;&amp;2
+    find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2&gt;/dev/null || true
+fi
+mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts || echo '[HiSH] Mount failed: /dev/pts' &gt;&amp;2
 shared_options=hostfs=0,nodev,nosuid
 for parameter in $(cat /proc/cmdline); do
-    [ "$parameter" = hish_shared_ro=1 ] &amp;&amp; shared_options="$shared_options,ro"
+    case "$parameter" in
+        hish_shared_ro=1) shared_options="$shared_options,ro" ;;
+    esac
 done
-mount -t hostfs none /mnt/shared -o "$shared_options" || \
-    echo '[HiSH] Shared folder unavailable' &gt;&amp;2
-mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || true
+mount -t hostfs none /mnt/shared -o "$shared_options" || echo '[HiSH] Shared folder unavailable' &gt;&amp;2
+mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || echo '[HiSH] User share unavailable' &gt;&amp;2
 
-echo '[HiSH] Guest ready' &gt;/dev/hvc0
-exec /sbin/init
+# udhcpc stays in the foreground once it has a lease, so it is a job of its
+# own. The DHCP reply from the slirp network also provides the resolver.
+if [ -d /sys/class/net/eth0 ]; then
+    /bin/busybox ip link set lo up 2&gt;/dev/null
+    /bin/busybox ip link set eth0 up
+    /bin/busybox udhcpc -i eth0 -s /usr/share/udhcpc/default.script &gt;/run/udhcpc.log 2&gt;&amp;1 &amp;
+fi
+
+if [ ! -c "$console" ]; then
+    echo '[HiSH] Console unavailable' &gt;&amp;2
+    finish poweroff
+fi
+echo '[HiSH] Guest ready' &gt;"$console"
+# Match the QEMU engine: drop the kernel log, show the guest uptime and motd
+# before the login shell takes the console.
+printf '\033[2J\033[3J\033[H' &gt;"$console"
+printf 'Uptime %ss\n\n' "$(cut -d' ' -f1 /proc/uptime)" &gt;"$console"
+cat /etc/motd &gt;"$console" 2&gt;/dev/null
+# A login shell started directly keeps the inherited cwd; enter the root home
+# as a tty login would.
+cd "$HOME" 2&gt;/dev/null || echo '[HiSH] Home unavailable' &gt;&amp;2
+# -c makes hvc0 the controlling terminal of the new session, which the shell
+# needs for job control.
+/bin/busybox setsid -c /bin/sh -li &lt;"$console" &gt;"$console" 2&gt;&amp;1 &amp;
+shell_pid=$!
+
+# Ends when the shell exits or a shutdown request arrives. `wait` on the
+# shell also reaps other children that happen to exit.
+while [ -z "$request" ]; do
+    kill -0 "$shell_pid" 2&gt;/dev/null || break
+    wait "$shell_pid"
+done
+finish "${request:-poweroff}"
 EOF
-chmod 0755 /init</code></pre>
+sudo chmod 0755 /mnt/hish-root/init</code></pre>
+    <p>安装后运行 <code>ls -l /mnt/hish-root/init</code>，确认权限是 <code>-rwxr-xr-x</code>。</p>
 
-    <h3>5. 收尾</h3>
-    <pre><code>exit
-
-sudo umount /mnt/hish-root
+    <h3>4. 收尾</h3>
+    <pre><code>sudo umount /mnt/hish-root
 sudo e2fsck -f "$LOOP"p1
-sudo losetup -d "$LOOP"</code></pre>
+sudo losetup -d "$LOOP"
+sudo sfdisk --verify alpine-3.24-arm64.img</code></pre>
+    <p><code>e2fsck</code> 检查 ext4，<code>sfdisk --verify</code> 检查 GPT；两者输出无错误即可。也可以运行 <code>sudo sfdisk -l alpine-3.24-arm64.img</code>，确认只有一个 Linux 分区，起始 LBA 为 2048。</p>
 
-    <p>得到的 <code>ubuntu-24.04-arm64.img</code> 就是 User mode 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode 引擎和该镜像。</p>
+    <p>得到的 <code>alpine-3.24-arm64.img</code> 就是 User mode 镜像。把它传到设备，在“镜像管理”中导入，然后在创建模拟器时选择 User mode 引擎和该镜像。</p>
 
     <h2>验证与排查</h2>
     <ul>
-        <li>出现 <code>[HiSH] Guest ready</code> 表示 <code>/init</code>、HostFS 和串口初始化完成。</li>
-        <li>内核输出 <code>Kernel panic - not syncing: No working init found</code> 表示根分区挂载成功但 <code>/init</code> 不存在或不可执行。</li>
+        <li>出现 <code>[HiSH] Guest ready</code> 表示 <code>/init</code> 完成公共初始化，随后应出现登录 shell；如果前面有 <code>[HiSH] Shared folder unavailable</code>，表示共享文件夹没有挂上。</li>
+        <li><code>[HiSH] User share unavailable</code> 在手机和平板上正常，只有 2in1 提供用户共享目录。</li>
+        <li>内核输出 <code>Kernel panic - not syncing: No working init found</code> 表示根分区挂载成功但 <code>/init</code> 不存在、不可执行，或不是 aarch64 程序。</li>
         <li>内核没有找到根分区时，检查 GPT 分区是否从 LBA 2048 开始、文件系统是否为 ext4、分区是否为 <code>/dev/ubda1</code>。</li>
-        <li>出现 <code>[HiSH] Mount failed: /dev</code> 或 <code>/proc</code> 表示 init 中的文件系统挂载失败。</li>
+        <li>出现 <code>[HiSH] Mount failed: /dev</code>、<code>/proc</code>、<code>/sys</code>、<code>/run</code> 或 <code>/dev/pts</code> 表示 init 中的文件系统挂载失败。</li>
         <li>出现 <code>tar: write error: No space left on device</code> 而根分区仍有空间时，检查 <code>/tmp</code> 是否挂成了 tmpfs；tmpfs 默认只有内存的一半。</li>
-        <li>没有登录提示时检查 <code>serial-getty@hvc0</code> 是否启用。</li>
-        <li>没有网络时检查 <code>eth0</code> 是否存在，以及 <code>systemd-networkd</code> 是否运行。</li>
+        <li>导入镜像或创建模拟器时失败，先检查设备剩余空间：导入的镜像和每台模拟器各占一份镜像大小的空间。</li>
+        <li>没有登录 shell 时检查 <code>/init</code> 是否执行到 <code>setsid</code>，以及 <code>/dev/hvc0</code> 是否存在。</li>
+        <li>没有网络时检查 <code>eth0</code> 是否存在，以及 <code>udhcpc</code> 是否运行（日志在 <code>/run/udhcpc.log</code>）。</li>
         <li><code>/mnt/shared</code> 为空时检查 <code>/init</code> 中的 hostfs 挂载输出。</li>
     </ul>
 

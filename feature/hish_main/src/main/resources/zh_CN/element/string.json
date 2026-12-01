@@ -1862,7 +1862,7 @@
     },
     {
       "name": "guide_image_build_desc",
-      "value": "制作 Ubuntu 等 User mode 引擎镜像"
+      "value": "以 Alpine 为例制作 User mode 引擎镜像"
     }
   ]
 }

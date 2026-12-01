@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# HiSH guest entry: PID 1 of the Alpine guest. The seed disk ships this file
+# HiSH guest entry: PID 1 of the Alpine guest. The image ships this file
 # as /init. The kernel mounts the persistent disk as the root and executes it
 # directly, so this script mounts devtmpfs, proc and sys before it uses them.
 #
@@ -71,14 +71,14 @@ mount -t devtmpfs devtmpfs /dev || echo '[HiSH] Mount failed: /dev' >&2
 mount -t proc proc /proc || echo '[HiSH] Mount failed: /proc' >&2
 mount -t sysfs sysfs /sys || echo '[HiSH] Mount failed: /sys' >&2
 mkdir -p /dev/pts /mnt/shared /mnt/usershare /root
-# The kernel does not apply the seed disk's name; only the guest's PID 1 can
+# The kernel does not apply the disk's name; only the guest's PID 1 can
 # set it. The host check runs the script as an ordinary process, so skip there.
 if [ "$$" = 1 ]; then
     hostname -F /etc/hostname 2>/dev/null || hostname hish
 fi
 # /run stays a tmpfs; /tmp lives on the root filesystem. A tmpfs defaults to
 # half of the guest RAM (about 245 MiB with the default 512 MiB), and package
-# installers unpack archives larger than that: opencode's arm64 binary alone is
+# installers can unpack archives larger than that: a single arm64 binary can be
 # about 258 MiB. Clear /tmp at boot so it still starts empty.
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run || echo '[HiSH] Mount failed: /run' >&2
 if [ "$$" = 1 ]; then

@@ -19,8 +19,8 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 # /tmp stays on the root filesystem: a tmpfs is capped at half of the guest
-# RAM, too small for package installers that unpack large archives (opencode's
-# arm64 binary alone is about 258 MiB).
+# RAM, too small for package installers that unpack large archives (a single
+# arm64 binary can be about 258 MiB).
 mkdir -p /dev/pts /tmp /mnt/shared /mnt/usershare
 chmod 1777 /tmp
 find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
