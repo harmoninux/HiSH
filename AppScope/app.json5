@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "app.hackeris.hish",
     "vendor": "hackeris",
-    "versionCode": 1000023,
-    "versionName": "1.0.23",
+    "versionCode": 1000024,
+    "versionName": "1.0.24",
     "icon": "$media:app_layered_image",
     "label": "$string:app_name"
   }
