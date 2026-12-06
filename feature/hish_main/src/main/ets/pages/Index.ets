@@ -257,6 +257,9 @@ struct PcIndex {
       sharedFolderReadonly: false,
       engine
     }
+    if (engine === 'uml') {
+      emulatorToEdit.builtinImage = 'alpine'
+    }
     this.openEditEmulatorDialog(emulatorToEdit, true)
   }
 
@@ -273,6 +276,9 @@ struct PcIndex {
       sharedFolderReadonly: item.sharedFolderReadonly,
       engine: item.engine
     };
+    if (item.builtinImage) {
+      emulatorToEdit.builtinImage = item.builtinImage
+    }
     const controller = new CustomDialogController({
       builder: CustomContentDialog({
         primaryTitle: edit ? $r('app.string.edit_emulator_title') : item.name,

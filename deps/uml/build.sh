@@ -16,6 +16,11 @@
 #                  provide the generic shell worker entry UmlWorkerRun.
 #   KERNARIUM_URL  default https://github.com/imxieyi/Kernarium
 #   ALPINE_URL     default https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/<pinned tarball>
+#   DEBIAN_ROOTFS_URL
+#                  default the pinned debuerreotype trixie-slim arm64 rootfs
+#                  blob; the GitHub API returns the tarball with
+#                  Accept: application/vnd.github.raw
+#   BUSYBOX_URL    default https://mirrors.aliyun.com/debian/pool/main/b/busybox/<pinned .deb>
 #                  The URL variables take full URLs; use them on build
 #                  machines that reach the upstream hosts only through a mirror.
 #   READELF        readelf override (default: the NDK's llvm-readelf)
@@ -23,7 +28,7 @@
 # Locations (all derived; the script can run from any directory):
 #   <UML_OHOS_WS>/.build/upstream/kernarium           Kernarium at kernel/mainline-6.18/kernarium.rev
 #   <UML_OHOS_WS>/.build/kernel/mainline-6.18/linux   Linux 6.18 replay with the OHOS overlay
-#   <UML_OHOS_WS>/.build/hish/inputs/                 Alpine minirootfs (arm64)
+#   <UML_OHOS_WS>/.build/hish/inputs/                 rootfs tarballs (arm64)
 #   <UML_OHOS_WS>/.build/hish/kernarium/, network/    runtime snapshot and libslirp+glib prefix
 #                                                     (prerequisites: built once, reused)
 #   <UML_OHOS_WS>/.build/hish/kernel/                 vmlinux, vmlinux.contract      (outputs)
@@ -60,16 +65,30 @@ alpine=alpine-minirootfs-3.24.4-aarch64.tar.gz
 alpine_url=${ALPINE_URL:-https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/$alpine}
 alpine_sha=$(awk '{ print $1 }' "$uml_dir/guest/alpine-arm64.sha256")
 # OpenRC is installed into the seed disk but not started at boot, matching the
-# QEMU image; rc-start starts it on demand. Exact package versions are pinned
-# in guest/openrc-packages.sha256.
-openrc_packages=(
+# QEMU image; rc-start starts it on demand. tzdata carries the zoneinfo the
+# guest libc needs to resolve the default and device-following timezones.
+# Exact package versions are pinned in guest/guest-packages.sha256.
+guest_packages=(
     openrc-0.63.2-r0.apk
     openrc-user-0.63.2-r0.apk
     libcap2-2.78-r0.apk
     ifupdown-ng-0.13.0-r0.apk
     bridge-1.5-r5.apk
+    tzdata-2026f-r0.apk
 )
-openrc_url=${OPENRC_URL:-https://mirrors.aliyun.com/alpine/v3.24/main/aarch64}
+alpine_packages_url=${ALPINE_PACKAGES_URL:-https://mirrors.aliyun.com/alpine/v3.24/main/aarch64}
+# Debian 13 (trixie) slim arm64 rootfs from the debuerreotype artifacts. The
+# blob id pins the content; the download is verified against
+# guest/debian-arm64.sha256.
+debian=debian-trixie-slim-arm64.tar.gz
+debian_url=${DEBIAN_ROOTFS_URL:-https://api.github.com/repos/debuerreotype/docker-debian-artifacts/git/blobs/fcaaa661718bfb9c0c160957bfc7a5cd7dba5cc2}
+debian_sha=$(awk '{ print $1 }' "$uml_dir/guest/debian-arm64.sha256")
+# busybox-static supplies ip, udhcpc, hostname and the shutdown applets that
+# the Debian base image lacks. Same package and checksum as the uml-ohos
+# guest tools.
+busybox=busybox-static_1.37.0-6+b9_arm64.deb
+busybox_sha=c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c
+busybox_url=${BUSYBOX_URL:-https://mirrors.aliyun.com/debian/pool/main/b/busybox/$busybox}
 kernarium_url=${KERNARIUM_URL:-https://github.com/imxieyi/Kernarium}
 
 kernarium="$uml_ws/.build/upstream/kernarium"
@@ -78,7 +97,7 @@ linux="$uml_ws/.build/kernel/mainline-6.18/linux"
 work="$uml_ws/.build/hish"
 inputs="$work/inputs"
 
-for tool in git python3 cmake curl sha256sum ar tar gzip sfdisk mkfs.ext4 e2fsck cc c++ flex bison make qemu-aarch64; do
+for tool in git python3 cmake curl sha256sum ar tar xz gzip sfdisk mkfs.ext4 e2fsck cc c++ flex bison make qemu-aarch64; do
     command -v "$tool" > /dev/null || { printf 'missing tool: %s\n' "$tool" >&2; exit 1; }
 done
 [[ -d $uml_ws/kernel/mainline-6.18 && -f $uml_ws/runtime/worker/CMakeLists.txt ]] ||
@@ -100,19 +119,34 @@ if ! printf '%s  %s\n' "$alpine_sha" "$inputs/$alpine" | sha256sum --status -c -
     curl -fsSL --retry 3 --max-time 600 -o "$inputs/$alpine" "$alpine_url"
 fi
 printf '%s  %s\n' "$alpine_sha" "$inputs/$alpine" | sha256sum -c -
-for package in "${openrc_packages[@]}"; do
+if ! printf '%s  %s\n' "$debian_sha" "$inputs/$debian" | sha256sum --status -c - 2> /dev/null; then
+    # The GitHub API returns the blob bytes with the raw media type. When a
+    # mirror URL is supplied the header is ignored by the mirror.
+    curl -fsSL --retry 3 --max-time 900 -H 'Accept: application/vnd.github.raw' \
+        -o "$inputs/$debian" "$debian_url"
+fi
+printf '%s  %s\n' "$debian_sha" "$inputs/$debian" | sha256sum -c -
+if ! printf '%s  %s\n' "$busybox_sha" "$inputs/$busybox" | sha256sum --status -c - 2> /dev/null; then
+    curl -fsSL --retry 3 --max-time 600 -o "$inputs/$busybox" "$busybox_url"
+fi
+printf '%s  %s\n' "$busybox_sha" "$inputs/$busybox" | sha256sum -c -
+for package in "${guest_packages[@]}"; do
     if [[ ! -f $inputs/$package ]]; then
-        curl -fsSL --retry 3 --max-time 600 -o "$inputs/$package" "$openrc_url/$package"
+        curl -fsSL --retry 3 --max-time 600 -o "$inputs/$package" "$alpine_packages_url/$package"
     fi
 done
-(cd -- "$inputs" && sha256sum -c "$uml_dir/guest/openrc-packages.sha256")
+(cd -- "$inputs" && sha256sum -c "$uml_dir/guest/guest-packages.sha256")
 
 echo "== build: Kernarium $kernarium_rev =="
 if [[ ! -d $kernarium ]]; then
     git clone --depth=1 "$kernarium_url" "$kernarium"
 fi
 if [[ $(git -C "$kernarium" rev-parse HEAD) != "$kernarium_rev" ]]; then
-    git -C "$kernarium" fetch --depth=1 "$kernarium_url" "$kernarium_rev"
+    # Fetch only when the pinned commit is absent: a shallow fetch of a commit
+    # that a previous run already downloaded still contacts the remote, and a
+    # flaky network would fail the build for no reason.
+    git -C "$kernarium" cat-file -e "${kernarium_rev}^{commit}" 2> /dev/null ||
+        git -C "$kernarium" fetch --depth=1 "$kernarium_url" "$kernarium_rev"
     git -C "$kernarium" checkout --detach "$kernarium_rev"
 fi
 [[ -z $(git -C "$kernarium" status --porcelain) ]] || { printf 'Kernarium checkout is dirty\n' >&2; exit 1; }
@@ -122,14 +156,32 @@ echo "== build: Linux 6.18 replay and OHOS overlay =="
 # applied on top and its tree is compared with the series record.
 series="$uml_ws/kernel/mainline-6.18/ohos-patches"
 series_tree=$(awk '$1 == "tree" { print $2 }' "$series/series.tsv")
+# A different Kernarium revision carries a different managed replay branch.
+# Kernarium's prepare refuses that stale branch and replaces it only with
+# --recreate, which the uml-ohos wrapper does not forward; start from an empty
+# replay so prepare recreates it at the pinned revision. Compare the branch
+# tree with the pinned metadata instead of keeping a HiSH-side revision stamp,
+# which would go stale when the workspace predates this check.
+metadata="$kernarium/kernel/mainline-6.18/patches/metadata.env"
+managed_branch=$(sed -n "s/^UML_KERNEL_SERIES='\(.*\)'$/\1/p" "$metadata" |
+    tr ' ' '\n' | awk -F: '$1 == "kernel/mainline-6.18/patches/series" { print $2 }')
+managed_tree=$(sed -n "s/^UML_KERNEL_FINAL_TREE='\(.*\)'$/\1/p" "$metadata")
+[[ -n $managed_branch && -n $managed_tree ]] ||
+    { printf 'cannot read the Kernarium replay identity: %s\n' "$metadata" >&2; exit 1; }
 if [[ -d $linux/.git ]]; then
     [[ -z $(git -C "$linux" status --porcelain) ]] || { printf 'Linux replay is dirty: %s\n' "$linux" >&2; exit 1; }
+    if [[ $(git -C "$linux" rev-parse --verify --quiet "refs/heads/$managed_branch^{tree}") != "$managed_tree" ]]; then
+        echo "== build: Kernarium revision changed, recreating the Linux replay =="
+        rm -rf -- "$linux"
+    fi
+fi
+if [[ -d $linux/.git ]]; then
     bash kernel/mainline-6.18/prepare-source.sh "$kernarium" --no-fetch
 else
     bash kernel/mainline-6.18/prepare-source.sh "$kernarium"
 fi
 if [[ $(git -C "$linux" rev-parse 'HEAD^{tree}') != "$series_tree" ]]; then
-    git -C "$linux" switch --detach codex/linux-6.18-darwin
+    git -C "$linux" switch --detach "$managed_branch"
     python3 -B "$kernarium/scripts/patch_series.py" apply --repo "$linux" \
         --series-dir "$series" --expect-tree "$series_tree"
 fi
@@ -201,7 +253,10 @@ build_worker "$work/worker-jit" jit -DUML_OHOS_A64_JIT=ON
 
 echo "== build: seed disk and extent container =="
 rm -rf -- "$work/disk"
-bash "$uml_dir/guest/build-seed-disk.sh" "$uml_ws" "$inputs/$alpine" "$work/disk" "$inputs"
+mkdir -p -- "$work/disk"
+bash "$uml_dir/guest/build-seed-disk.sh" "$uml_ws" "$inputs/$alpine" "$work/disk/alpine" "$inputs"
+bash "$uml_dir/guest/build-debian-seed.sh" "$uml_ws" "$inputs/$debian" "$work/disk/debian" \
+    "$inputs/$busybox"
 
 echo "== build: staging and acceptance =="
 bash "$uml_dir/stage-artifacts.sh" --update-manifest

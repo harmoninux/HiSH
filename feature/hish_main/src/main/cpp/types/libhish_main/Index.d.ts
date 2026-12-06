@@ -12,12 +12,15 @@ export type NapiUmlOptions = {
   init: string
   imagePath: string
   diskName: string
+  seedName: string
   sharedFolderDir: string
   sharedFolderReadonly: boolean
   usershareEnabled: boolean
   hostForwards: string[]
   filesDir: string
   cacheDir: string
+  timezone: string
+  timezonePosix: string
 }
 
 export type UmlCapabilities = {

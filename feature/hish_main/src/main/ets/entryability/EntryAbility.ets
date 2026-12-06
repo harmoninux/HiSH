@@ -173,6 +173,7 @@ export default class EntryAbility extends UIAbility {
       vncPortMode,
       vncPort,
       engine: emulatorToStart.engine ?? 'qemu',
+      builtinImage: emulatorToStart.builtinImage,
       emulatorId: emulatorToStart.id,
       filesDir: appFilesDir,
       cacheDir: appTempDir as string
@@ -341,6 +342,8 @@ export default class EntryAbility extends UIAbility {
     // UML 引擎资产（rawfile 缺失时跳过；extent 容器由应用首启物化成 128 GiB 稀疏盘）
     this.extractVmResourceFile(appContext, 'vm/uml/hish-alpine.extents.gz',
       'vm/uml/hish-alpine.extents.gz', forceOverride);
+    this.extractVmResourceFile(appContext, 'vm/uml/hish-debian.extents.gz',
+      'vm/uml/hish-debian.extents.gz', forceOverride);
 
     // 确保 keymaps 目录存在
     const keymapsDir = vmBaseDir + '/keymaps';

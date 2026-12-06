@@ -8,9 +8,10 @@
 
 bool IsUmlAvailable();
 bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, const std::string &init,
-    const std::string &image_path, const std::string &disk_name, const std::string &shared_folder,
-    bool shared_readonly, bool usershare, const std::vector<std::string> &host_forwards,
-    const std::string &files_dir, const std::string &cache_dir);
+    const std::string &image_path, const std::string &disk_name, const std::string &seed_name,
+    const std::string &shared_folder, bool shared_readonly, bool usershare,
+    const std::vector<std::string> &host_forwards, const std::string &files_dir,
+    const std::string &cache_dir);
 bool StopUmlVm();
 int UmlResize(int rows, int cols);
 

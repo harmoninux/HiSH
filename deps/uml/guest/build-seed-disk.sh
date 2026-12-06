@@ -60,12 +60,21 @@ printf '%s\n' \
 # The minirootfs names the machine localhost; the guest shows hish like the
 # QEMU engine. alpine-init applies it when it runs as PID 1.
 printf 'hish\n' | "${root_cmd[@]}" tee "$rootfs/etc/hostname" > /dev/null
+# The guest clock already matches the host wall time; only the displayed
+# offset needs a zone. Default to UTC+8 (Asia/Shanghai) so a session without
+# a device timezone still shows +8, the timezone the launcher falls back to;
+# the launcher overrides this per boot with TZ=<device zone> on the kernel
+# command line, which the kernel hands to init's environment. musl reads
+# /etc/TZ when TZ is unset and resolves the name through the tzdata package;
+# /etc/localtime covers libc variants that look there instead.
+"${root_cmd[@]}" ln -sfn /usr/share/zoneinfo/Asia/Shanghai "$rootfs/etc/localtime"
+printf 'Asia/Shanghai\n' | "${root_cmd[@]}" tee "$rootfs/etc/TZ" > /dev/null
 # OpenRC is installed but left disabled at boot like the QEMU image: our init
 # starts the shell directly, and rc-start runs the runlevels on demand.
 "${root_cmd[@]}" qemu-aarch64 -L "$rootfs" "$rootfs/sbin/apk" \
     --root "$rootfs" --arch aarch64 --allow-untrusted --no-scripts --no-network \
     add "$packages"/openrc-*.apk "$packages"/openrc-user-*.apk "$packages"/libcap2-*.apk \
-    "$packages"/ifupdown-ng-*.apk "$packages"/bridge-*.apk
+    "$packages"/ifupdown-ng-*.apk "$packages"/bridge-*.apk "$packages"/tzdata-*.apk
 "${root_cmd[@]}" install -D -m 0755 "$hish/rc-start" "$rootfs/sbin/rc-start"
 # The QEMU default runlevel starts networking; DHCP matches the slirp lease.
 "${root_cmd[@]}" install -D -m 0644 "$hish/interfaces" "$rootfs/etc/network/interfaces"
@@ -81,6 +90,18 @@ test -x "$rootfs/init"
 # into this log. Neither belongs in the shipped image, and both change every
 # build.
 "${root_cmd[@]}" rm -f "$rootfs/var/log/apk.log"
+# Timezone acceptance, run with the guest's own busybox. The shipped default
+# must resolve to UTC+8 without any environment, and a device zone passed as
+# TZ= must resolve through the same zoneinfo (Etc/GMT-3 is a fixed +3, no DST).
+# env -u TZ keeps the build host's zone out; qemu -L falls back to host paths
+# only when the guest path is absent, and /etc/localtime, /etc/TZ and the
+# zoneinfo files all exist in the rootfs by the time this runs.
+default_offset=$(env -u TZ qemu-aarch64 -L "$rootfs" "$rootfs/bin/busybox" date '+%z')
+[[ $default_offset == +0800 ]] ||
+    { printf 'Alpine seed default offset is %s, expected +0800\n' "$default_offset" >&2; exit 1; }
+follow_offset=$(env TZ=Etc/GMT-3 qemu-aarch64 -L "$rootfs" "$rootfs/bin/busybox" date '+%z')
+[[ $follow_offset == +0300 ]] ||
+    { printf 'Alpine seed TZ=Etc/GMT-3 offset is %s, expected +0300\n' "$follow_offset" >&2; exit 1; }
 # install(1) stamps the files it writes with the current time. Normalize every
 # inode mtime to the build epoch so two builds of the same inputs produce the
 # same ext4 image; mke2fs itself takes its own timestamps from
@@ -89,48 +110,9 @@ epoch=${SOURCE_DATE_EPOCH:-$(git -C "$uml_ws" log -1 --format=%ct)}
 "${root_cmd[@]}" find "$rootfs" -exec touch -h -d "@$epoch" {} +
 record_alpine_disk_inputs "$base"
 
-# GPT data starts at LBA 2048. sfdisk aligns the partition end to a 1 MiB
-# boundary, so the ext4 image takes the partition size from the table instead
-# of assuming that it fills the disk.
-disk="$work/$profile.img"
-filesystem="$work/root.ext4"
-container="$output/$profile.extents.gz"
-truncate -s "${size_mib}M" "$disk"
-printf 'label: gpt\nlabel-id: %s\nunit: sectors\n\nstart=2048, type=linux, uuid=%s\n' \
-    "$disk_id" "$part_id" | sfdisk --quiet --no-reread --no-tell-kernel "$disk"
-sfdisk --json "$disk" > "$work/partition-table.json"
-partition_sectors=$(python3 - "$work/partition-table.json" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1]) as handle:
-    table = json.load(handle)['partitiontable']
-partition, = table['partitions']
-assert table['label'] == 'gpt' and table['sectorsize'] == 512 and partition['start'] == 2048
-print(partition['size'])
-PY
-)
-sfdisk --verify "$disk"
-# Lazy initialization keeps the untouched block groups as holes. The guest
-# initializes an inode table when it first writes to that group.
-truncate -s "$((partition_sectors * 512))" "$filesystem"
-"${root_cmd[@]}" mkfs.ext4 -q -F -b 4096 -m 0 -U "$fs_id" -L "$profile" \
-    -E "nodiscard,lazy_itable_init=1,lazy_journal_init=1,hash_seed=$fs_id" -d "$rootfs" "$filesystem"
-e2fsck -fn "$filesystem"
-# Copy only the filesystem's data extents into the disk; reading the empty
-# 128 GiB part would dominate the build.
-python3 "$hish/seed-container.py" place "$filesystem" "$disk" $((2048 * 512))
-rm -f "$filesystem"
-sfdisk --verify "$disk"
-
-rm -f "$output/$profile.img.gz"
-python3 "$hish/seed-container.py" pack "$disk" "$container"
-python3 "$hish/seed-container.py" verify "$container" "$disk"
-gzip -t "$container"
-mv -- "$disk" "$output/$profile.img"
+source "$hish/build-disk.sh"
+build_hish_disk "$profile" "$size_mib" "$disk_id" "$part_id" "$fs_id" "$rootfs" "$output" "$work" \
+    "$hish/seed-container.py"
 allocated_mib=$(du -m "$output/$profile.img" | cut -f1)
 (( allocated_mib < 64 )) ||
     { printf 'the seed disk occupies %s MiB; the build did not stay sparse\n' "$allocated_mib" >&2; exit 1; }
-sfdisk --json "$output/$profile.img" > "$output/partition-table.json"
-(cd "$output" && sha256sum "$profile.extents.gz" > SHA256SUMS)
-echo "== seed disk: $output/$profile.extents.gz =="

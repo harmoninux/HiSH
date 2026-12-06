@@ -53,7 +53,7 @@
 <body>
 <div class="markdown-body">
     <h1>镜像制作</h1>
-    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置 Alpine 盘都是 128 GiB，按实际写入占用存储；自定义镜像按文件大小占用。本指南说明 User mode 镜像标准，并以 Alpine minirootfs 为例，制作一个可以导入 HiSH 的镜像。</p>
+    <p>User mode 引擎使用 raw 磁盘镜像，QEMU 引擎使用 qcow2 镜像。两个引擎的内置盘都是 128 GiB，按实际写入占用存储；User mode 内置 Alpine 和 Debian 两种镜像。自定义镜像按文件大小占用。本指南说明 User mode 镜像标准，并以 Alpine minirootfs 为例，制作一个可以导入 HiSH 的镜像。</p>
 
     <h2>QEMU 与 User mode 镜像的区别</h2>
     <table>
@@ -109,10 +109,10 @@
     <p>高级设置里的 init 默认是 <code>/init</code>，可以改成镜像内的其他绝对路径。</p>
 
     <h3>内置镜像</h3>
-    <p>User mode 内置 Alpine 遵循同一标准：128 GiB 稀疏 raw 镜像，GPT 单分区，ext4 文件系统，<code>/init</code> 作为 PID 1。首次启动时，应用会为每台模拟器生成一份独立的可写磁盘；内置镜像在镜像管理中只读显示，不能删除、重命名或导出。</p>
+    <p>User mode 内置 Alpine 和 Debian 遵循同一标准：128 GiB 稀疏 raw 镜像，GPT 单分区，ext4 文件系统，<code>/init</code> 作为 PID 1。首次启动时，应用会为每台模拟器按所选镜像生成一份独立的可写磁盘；内置镜像在镜像管理中只读显示，不能删除、重命名或导出。</p>
 
     <h2>制作 Alpine 镜像</h2>
-    <p>以下命令在 x86_64 Linux 主机上执行，用于生成 aarch64 镜像。示例使用 Alpine minirootfs；内置镜像也基于 Alpine，两者采用相同的磁盘布局和 <code>/init</code>。下面的步骤和脚本已经完整，照着做即可得到可导入的镜像。</p>
+    <p>以下命令在 x86_64 Linux 主机上执行，用于生成 aarch64 镜像。示例使用 Alpine minirootfs；内置的 Alpine 和 Debian 镜像也采用相同的磁盘布局和 <code>/init</code> 约定。下面的步骤和脚本已经完整，照着做即可得到可导入的镜像。</p>
 
     <h3>1. 准备</h3>
     <pre><code># 按主机的包管理器安装 e2fsprogs、util-linux、curl、tar、gzip。

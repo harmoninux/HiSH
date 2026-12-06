@@ -104,6 +104,7 @@ for worker in "$phone_worker" "$tablet_worker"; do
     staged_imports=$imports
 done
 gzip -t "$raw_dir/hish-alpine.extents.gz"
+gzip -t "$raw_dir/hish-debian.extents.gz"
 
 if (( hap )); then
     echo "== check-artifacts: HAP build =="
@@ -135,7 +136,8 @@ if (( hap )); then
         unzip -q "$hap_file" 'libs/arm64-v8a/*' 'resources/rawfile/vm/uml/*' -d "$work/$product"
         # A stale seed from an earlier layout must not ride along in the HAP.
         seed_entries=$(unzip -Z1 "$hap_file" 'resources/rawfile/vm/uml/*' | sort || true)
-        [[ $seed_entries == "resources/rawfile/vm/uml/hish-alpine.extents.gz" ]] ||
+        expected_seeds=$'resources/rawfile/vm/uml/hish-alpine.extents.gz\nresources/rawfile/vm/uml/hish-debian.extents.gz'
+        [[ $seed_entries == "$expected_seeds" ]] ||
             { printf 'unexpected UML rawfiles in the %s HAP:\n%s\n' "$product" "$seed_entries" >&2; exit 1; }
         if [[ $product == phone ]]; then
             staged_worker=$phone_worker
@@ -158,7 +160,7 @@ if (( hap )); then
             grep -aq 'UML_A64_ENGINE=jit' "$work/$product/libs/arm64-v8a/libuml_shell_worker.so" ||
                 { printf 'the tablet HAP carries no AArch64 JIT worker\n' >&2; exit 1; }
         fi
-        for raw in hish-alpine.extents.gz; do
+        for raw in hish-alpine.extents.gz hish-debian.extents.gz; do
             [[ -f $work/$product/resources/rawfile/vm/uml/$raw ]] ||
                 { printf 'missing in %s HAP: resources/rawfile/vm/uml/%s\n' "$product" "$raw" >&2; exit 1; }
             cmp -s "$work/$product/resources/rawfile/vm/uml/$raw" "$raw_dir/$raw" ||

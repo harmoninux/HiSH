@@ -1,0 +1,3 @@
+Welcome to Debian GNU/Linux of HiSH!
+
+You can install packages with: apt update && apt install <package>

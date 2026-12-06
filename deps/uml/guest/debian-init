@@ -1,0 +1,143 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# HiSH guest entry: PID 1 of the Debian guest. The image ships this file as
+# /init. The kernel mounts the persistent disk as the root and executes it
+# directly, so this script mounts devtmpfs, proc and sys before it uses them.
+#
+# The layout and the shutdown contract match alpine-init: the login shell is a
+# background job, and the script answers USR2/USR1/TERM from busybox poweroff,
+# halt and reboot. The Debian image has no init system installed; busybox from
+# busybox-static provides ip, udhcpc, hostname and the shutdown applets, while
+# mount and setsid come from the Debian base system.
+#
+# HostFS slots: 0 is the HiSH shared folder (/mnt/shared), 1 the 2in1
+# usershare (/mnt/usershare). A mount selects its slot with hostfs=<n>. For a
+# shared folder the user marked read-only the launcher adds hish_shared_ro=1
+# to the kernel command line.
+#
+# Timezone: the launcher puts the device zone on the kernel command line as
+# TZ=<POSIX offset>, which the kernel hands to init's environment, plus a
+# hish_tz=<IANA name> hint. This image ships tzdata, so when the IANA name
+# resolves there it is preferred: the shell then shows the real zone
+# abbreviation and DST rules. Without the hint, or when the zone file is
+# missing, the inherited TZ stays.
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export TERM=xterm-256color
+
+console=/dev/hvc0
+shell_pid=
+request=
+
+# Sync, make the root read-only and end the kernel. $1 is the final action.
+finish()
+{
+    if [ -n "$shell_pid" ]; then
+        # The login shell leads its own session; take the whole group.
+        /bin/busybox kill -KILL -- "-$shell_pid" 2>/dev/null
+    fi
+    sync
+    mount -o remount,ro / || echo '[HiSH] Root not read-only' >&2
+    case "$1" in
+        reboot) /bin/busybox reboot -f ;;
+        *) /bin/busybox poweroff -f ;;
+    esac
+    # The kernel is still alive: PID 1 must not exit (that would panic).
+    while :; do
+        sleep 5
+        sync
+    done
+}
+
+on_poweroff()
+{
+    request=poweroff
+}
+
+on_halt()
+{
+    request=poweroff
+}
+
+on_reboot()
+{
+    request=reboot
+}
+
+trap on_poweroff USR2
+trap on_halt USR1
+trap on_reboot TERM
+
+# Direct root boot leaves the API filesystems to PID 1. The kernel only creates
+# /dev/hvc0 once devtmpfs is mounted.
+mkdir -p /dev /proc /sys /run
+mount -t devtmpfs devtmpfs /dev || echo '[HiSH] Mount failed: /dev' >&2
+mount -t proc proc /proc || echo '[HiSH] Mount failed: /proc' >&2
+mount -t sysfs sysfs /sys || echo '[HiSH] Mount failed: /sys' >&2
+mkdir -p /dev/pts /mnt/shared /mnt/usershare /root
+# The kernel does not apply the disk's name; only the guest's PID 1 can set
+# it. The host check runs the script as an ordinary process, so skip there.
+if [ "$$" = 1 ]; then
+    /bin/busybox hostname -F /etc/hostname 2>/dev/null || /bin/busybox hostname hish
+fi
+# /run stays a tmpfs; /tmp lives on the root filesystem. A tmpfs defaults to
+# half of the guest RAM and package installers can unpack archives larger than
+# that; /tmp on the 128 GiB disk avoids the limit. Clear it at boot so it still
+# starts empty.
+mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run || echo '[HiSH] Mount failed: /run' >&2
+if [ "$$" = 1 ]; then
+    mkdir -p /tmp && chmod 1777 /tmp || echo '[HiSH] /tmp unavailable' >&2
+    find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+fi
+mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts || echo '[HiSH] Mount failed: /dev/pts' >&2
+shared_options=hostfs=0,nodev,nosuid
+hish_tz=
+for parameter in $(cat /proc/cmdline); do
+    case "$parameter" in
+        hish_shared_ro=1) shared_options="$shared_options,ro" ;;
+        hish_tz=*) hish_tz=${parameter#hish_tz=} ;;
+    esac
+done
+# Prefer the device's IANA zone when this image can resolve it; the kernel's
+# TZ=<POSIX offset> keeps holding otherwise (see the header comment).
+if [ -n "$hish_tz" ] && [ -e "/usr/share/zoneinfo/$hish_tz" ]; then
+    export TZ="$hish_tz"
+fi
+mount -t hostfs none /mnt/shared -o "$shared_options" || echo '[HiSH] Shared folder unavailable' >&2
+mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || echo '[HiSH] User share unavailable' >&2
+
+# udhcpc stays in the foreground once it has a lease, so it is a job of its
+# own. The DHCP reply from the slirp network also provides the resolver.
+if [ -d /sys/class/net/eth0 ]; then
+    /bin/busybox ip link set lo up 2>/dev/null
+    /bin/busybox ip link set eth0 up
+    /bin/busybox udhcpc -i eth0 -s /usr/share/hish/udhcpc.script >/run/udhcpc.log 2>&1 &
+fi
+
+if [ ! -c "$console" ]; then
+    echo '[HiSH] Console unavailable' >&2
+    finish poweroff
+fi
+echo '[HiSH] Guest ready' >"$console"
+# Match the Alpine image: drop the kernel log, show the guest uptime and motd
+# before the login shell takes the console.
+printf '\033[2J\033[3J\033[H' >"$console"
+printf 'Uptime %ss\n\n' "$(cut -d' ' -f1 /proc/uptime)" >"$console"
+cat /etc/motd >"$console" 2>/dev/null
+# A login shell started directly keeps the inherited cwd; enter the root home
+# as a tty login would.
+cd "$HOME" 2>/dev/null || echo '[HiSH] Home unavailable' >&2
+# -c makes hvc0 the controlling terminal of the new session, which the shell
+# needs for job control.
+/usr/bin/setsid -c /bin/bash -li <"$console" >"$console" 2>&1 &
+shell_pid=$!
+
+# Ends when the shell exits or a shutdown request arrives. `wait` on the
+# shell also reaps other children that happen to exit.
+while [ -z "$request" ]; do
+    kill -0 "$shell_pid" 2>/dev/null || break
+    wait "$shell_pid"
+done
+finish "${request:-poweroff}"

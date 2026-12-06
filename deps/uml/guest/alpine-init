@@ -16,6 +16,13 @@
 # shared folder the user marked read-only the launcher adds hish_shared_ro=1
 # to the kernel command line. A slot the host did not hand over fails to mount
 # and prints a marker; the session starts without it.
+#
+# Timezone: the launcher puts the device zone on the kernel command line as
+# TZ=<POSIX offset>, which the kernel hands to init's environment, plus a
+# hish_tz=<IANA name> hint. This image carries tzdata, so when the IANA name
+# resolves there it is preferred: the shell then shows the real zone
+# abbreviation and DST rules. Without the hint, or when the zone file is
+# missing, the inherited TZ stays.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
@@ -87,11 +94,18 @@ if [ "$$" = 1 ]; then
 fi
 mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts || echo '[HiSH] Mount failed: /dev/pts' >&2
 shared_options=hostfs=0,nodev,nosuid
+hish_tz=
 for parameter in $(cat /proc/cmdline); do
     case "$parameter" in
         hish_shared_ro=1) shared_options="$shared_options,ro" ;;
+        hish_tz=*) hish_tz=${parameter#hish_tz=} ;;
     esac
 done
+# Prefer the device's IANA zone when this image can resolve it; the kernel's
+# TZ=<POSIX offset> keeps holding otherwise (see the header comment).
+if [ -n "$hish_tz" ] && [ -e "/usr/share/zoneinfo/$hish_tz" ]; then
+    export TZ="$hish_tz"
+fi
 mount -t hostfs none /mnt/shared -o "$shared_options" || echo '[HiSH] Shared folder unavailable' >&2
 mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || echo '[HiSH] User share unavailable' >&2
 
