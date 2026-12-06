@@ -140,6 +140,98 @@ void passes_the_read_only_hint_only_when_requested()
     }
 }
 
+void carries_the_device_timezone()
+{
+    // TZ=<POSIX offset> and hish_tz=<IANA> ride the kernel command line; the
+    // kernel hands the unknown key=value parameters to init's environment, so
+    // the login shell shows the device's local time even on images that ship
+    // no zoneinfo (the POSIX form needs none).
+    {
+        auto inputs = minimal_inputs();
+        inputs.timezone = "Asia/Shanghai";
+        inputs.timezone_posix = "UTC-8";
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with a timezone");
+        const auto &session = request.get()->session;
+        expect(session.guest_arg_count == 7, "both timezone forms are guest arguments");
+        expect(std::strcmp(session.guest_args[5], "TZ=UTC-8") == 0,
+            "the POSIX offset comes first");
+        expect(std::strcmp(session.guest_args[6], "hish_tz=Asia/Shanghai") == 0,
+            "the IANA hint follows");
+    }
+    {
+        // The extras keep a fixed order: both timezone forms, then the
+        // read-only hint last.
+        auto inputs = minimal_inputs();
+        inputs.timezone = "Asia/Shanghai";
+        inputs.timezone_posix = "UTC-8";
+        inputs.shared_folder_readonly = true;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with timezone and hint");
+        const auto &session = request.get()->session;
+        expect(session.guest_arg_count == 8, "every extra reaches the command line");
+        expect(std::strcmp(session.guest_args[7], "hish_shared_ro=1") == 0, "hint stays last");
+    }
+    {
+        // An offset zone, a deep IANA path and a 64-character name are valid;
+        // each timezone form also works alone.
+        auto inputs = minimal_inputs();
+        inputs.timezone = "America/Argentina/Buenos_Aires";
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with a deep zone path");
+        expect(std::strcmp(request.get()->session.guest_args[5], "hish_tz=America/Argentina/Buenos_Aires") == 0,
+            "the IANA hint works alone");
+        UmlLaunchRequest long_request;
+        auto long_inputs = minimal_inputs();
+        long_inputs.timezone = std::string(62, 'a') + "/x";
+        expect(long_request.Build(long_inputs) == 0, "request builds with a 64-character zone name");
+        UmlLaunchRequest posix_request;
+        auto posix_inputs = minimal_inputs();
+        posix_inputs.timezone_posix = "UTC+5:30";
+        expect(posix_request.Build(posix_inputs) == 0, "request builds with the POSIX form alone");
+        expect(std::strcmp(posix_request.get()->session.guest_args[5], "TZ=UTC+5:30") == 0,
+            "the POSIX form works alone");
+    }
+    for (const std::string &zone : {std::string(""), std::string(" "), std::string("/etc/passwd"),
+             std::string("Asia/Shanghai;reboot"), std::string("UTC x"), std::string(65, 'a'),
+             std::string("-Etc/GMT-8"), std::string("Asia/Shanghai\n")}) {
+        auto inputs = minimal_inputs();
+        inputs.timezone = zone;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == (zone.empty() ? 0 : -EINVAL),
+            "timezone '" + zone + "' is " + (zone.empty() ? "accepted as empty" : "refused"));
+    }
+    {
+        // Empty is the image default and adds no argument.
+        auto inputs = minimal_inputs();
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0 && request.get()->session.guest_arg_count == 5,
+            "empty timezone fields add no guest argument");
+    }
+}
+
+void validates_timezones_through_the_shared_predicates()
+{
+    expect(hish::ValidUmlTimezone("UTC"), "UTC is a valid zone");
+    expect(hish::ValidUmlTimezone("Etc/GMT-8"), "offset zones are valid");
+    expect(hish::ValidUmlTimezone("Asia/Shanghai"), "region zones are valid");
+    expect(!hish::ValidUmlTimezone("Asia Shanghai"), "spaces are refused");
+    expect(!hish::ValidUmlTimezone("+8"), "a leading sign is refused");
+    expect(!hish::ValidUmlTimezone(""), "an empty zone is not a launch value");
+
+    expect(hish::ValidUmlPosixTimezone("UTC"), "UTC alone is valid");
+    expect(hish::ValidUmlPosixTimezone("UTC-8"), "whole-hour west offsets are valid");
+    expect(hish::ValidUmlPosixTimezone("UTC+5:30"), "half-hour east offsets are valid");
+    expect(hish::ValidUmlPosixTimezone("UTC-12:45"), "the generated shape covers quarter zones");
+    expect(!hish::ValidUmlPosixTimezone("UTC--8"), "double signs are refused");
+    expect(!hish::ValidUmlPosixTimezone("UTC-8:"), "a bare colon is refused");
+    expect(!hish::ValidUmlPosixTimezone("UTC-8:5"), "single-digit minutes are refused");
+    expect(!hish::ValidUmlPosixTimezone("UTC-8:75"), "minutes over 59 are refused");
+    expect(!hish::ValidUmlPosixTimezone("EST5"), "the std name is fixed to UTC");
+    expect(!hish::ValidUmlPosixTimezone("utc-8"), "the name is case-sensitive");
+    expect(!hish::ValidUmlPosixTimezone(""), "an empty offset is not a launch value");
+}
+
 void carries_the_guest_init()
 {
     {
@@ -330,6 +422,8 @@ int main(int argc, char **argv)
     carries_the_session_cpu_count();
     places_the_shared_folders_in_slot_order();
     passes_the_read_only_hint_only_when_requested();
+    carries_the_device_timezone();
+    validates_timezones_through_the_shared_predicates();
     carries_the_guest_init();
     owns_the_strings_the_request_borrows();
     describes_the_persistent_disk();

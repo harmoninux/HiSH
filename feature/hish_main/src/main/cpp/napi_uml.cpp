@@ -321,9 +321,10 @@ bool IsUmlAvailable()
 }
 
 bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, const std::string &init,
-    const std::string &image_path, const std::string &disk_name, const std::string &shared_folder,
-    bool shared_readonly, bool usershare, const std::vector<std::string> &host_forwards,
-    const std::string &files_dir, const std::string &cache_dir)
+    const std::string &image_path, const std::string &disk_name, const std::string &seed_name,
+    const std::string &shared_folder, bool shared_readonly, bool usershare,
+    const std::vector<std::string> &host_forwards, const std::string &files_dir,
+    const std::string &cache_dir, const std::string &timezone, const std::string &timezone_posix)
 {
 #ifdef __aarch64__
     if (cpu < 1 || cpu > static_cast<int>(HISH_UML_MAX_CPUS)) {
@@ -340,6 +341,14 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     }
     if (image_path.empty() && disk_name.empty()) {
         OH_LOG_ERROR(LOG_APP, "an UML launch needs either a disk image or a seed disk name");
+        return false;
+    }
+    // The built-in seeds are a fixed pair shipped in the rawfile. Reject any
+    // other name so a path traversal cannot reach another file.
+    const bool known_seed =
+        seed_name == "hish-alpine.extents.gz" || seed_name == "hish-debian.extents.gz";
+    if (image_path.empty() && !known_seed) {
+        OH_LOG_ERROR(LOG_APP, "unknown UML seed disk: %{public}s", seed_name.c_str());
         return false;
     }
     if (!image_path.empty() &&
@@ -384,9 +393,10 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     std::string resolved_image = image_path;
     int seed_fd = -1;
     if (image_path.empty()) {
-        seed_fd = open((disk_dir + "/hish-alpine.extents.gz").c_str(), O_RDONLY | O_CLOEXEC);
+        seed_fd = open((disk_dir + "/" + seed_name).c_str(), O_RDONLY | O_CLOEXEC);
         if (seed_fd < 0)
-            OH_LOG_WARN(LOG_APP, "open disk seed failed (keep existing image): errno=%{public}d", errno);
+            OH_LOG_WARN(LOG_APP, "open disk seed %{public}s failed (keep existing image): errno=%{public}d",
+                seed_name.c_str(), errno);
         const std::string disk_path = disk_dir + "/" + built_in_disk;
         if (seed_fd >= 0) {
             const uint64_t seed_length = fd_size(seed_fd);
@@ -498,6 +508,8 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     inputs.enable_network = true;
     inputs.memory_mib = memory;
     inputs.cpu_count = cpu;
+    inputs.timezone = timezone;
+    inputs.timezone_posix = timezone_posix;
     inputs.host_forwards = host_forwards;
     auto request = std::make_shared<hish::UmlLaunchRequest>();
     const int built = request->Build(inputs);
@@ -574,10 +586,10 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     resize_replay.detach();
 
     OH_LOG_INFO(LOG_APP,
-        "startUmlVm: memory=%{public}dMiB init=%{public}s shared=%{public}s ro=%{public}d "
+        "startUmlVm: memory=%{public}dMiB init=%{public}s seed=%{public}s shared=%{public}s ro=%{public}d "
         "usershare=%{public}d forwards=%{public}zu",
-        memory, init.c_str(), shared_folder.c_str(), shared_readonly ? 1 : 0, usershare ? 1 : 0,
-        host_forwards.size());
+        memory, init.c_str(), seed_name.c_str(), shared_folder.c_str(), shared_readonly ? 1 : 0,
+        usershare ? 1 : 0, host_forwards.size());
     return true;
 #else
     (void)serial_unix_socket;
@@ -690,19 +702,33 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
         init = "/init";
     const auto image_path = get_string_opt(env, args[0], "imagePath");
     const auto disk_name = get_string_opt(env, args[0], "diskName");
+    const auto seed_name = get_string_opt(env, args[0], "seedName");
     const auto shared_folder = get_string_opt(env, args[0], "sharedFolderDir");
     const auto shared_readonly = get_bool_opt(env, args[0], "sharedFolderReadonly", false);
     const auto usershare = get_bool_opt(env, args[0], "usershareEnabled", false);
     const auto files_dir = get_string_opt(env, args[0], "filesDir");
     const auto cache_dir = get_string_opt(env, args[0], "cacheDir");
+    auto timezone = get_string_opt(env, args[0], "timezone");
+    auto timezone_posix = get_string_opt(env, args[0], "timezonePosix");
+    // An unusable device timezone must not block the launch: drop it and let
+    // the guest fall back to its image default.
+    if (!timezone.empty() && !hish::ValidUmlTimezone(timezone)) {
+        OH_LOG_WARN(LOG_APP, "ignoring invalid device timezone: %{public}s", timezone.c_str());
+        timezone.clear();
+    }
+    if (!timezone_posix.empty() && !hish::ValidUmlPosixTimezone(timezone_posix)) {
+        OH_LOG_WARN(LOG_APP, "ignoring invalid POSIX timezone: %{public}s", timezone_posix.c_str());
+        timezone_posix.clear();
+    }
     std::vector<std::string> host_forwards;
     if (!get_string_array_opt(env, args[0], "hostForwards", host_forwards)) {
         napi_value result = nullptr;
         napi_get_boolean(env, false, &result);
         return result;
     }
-    const bool started = StartUmlVm(socket_path, memory, cpu, init, image_path, disk_name, shared_folder,
-        shared_readonly, usershare, host_forwards, files_dir, cache_dir);
+    const bool started = StartUmlVm(socket_path, memory, cpu, init, image_path, disk_name, seed_name,
+        shared_folder, shared_readonly, usershare, host_forwards, files_dir, cache_dir, timezone,
+        timezone_posix);
     napi_value result = nullptr;
     napi_get_boolean(env, started, &result);
     return result;

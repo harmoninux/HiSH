@@ -1,5 +1,10 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
-import { Emulator, RootFilesystem } from '../model/Emulator';
+import {
+  Emulator,
+  RootFilesystem,
+  normalizeBuiltinImage,
+  builtinImageDiskName
+} from '../model/Emulator';
 import { RepeatGrid } from './RepeatGrid';
 import { util } from '@kit.ArkTS';
 import appOption, { savePreference } from '../model/appOption';
@@ -153,7 +158,7 @@ export default struct EmulatorListGrid {
   }
 
   private builtinDiskPath(item: Emulator): string {
-    return this.filesDir + '/vm/uml/hish-alpine-' + item.id + '.img'
+    return this.filesDir + '/vm/uml/' + builtinImageDiskName(normalizeBuiltinImage(item.builtinImage), item.id)
   }
 
   validateRootfsName(): boolean {
@@ -390,6 +395,9 @@ export default struct EmulatorListGrid {
         rootFilesystem: target,
         sharedFolderReadonly: src.sharedFolderReadonly,
         engine: src.engine
+      }
+      if (src.builtinImage) {
+        emulator.builtinImage = src.builtinImage
       }
       this.emulators.push(emulator)
 

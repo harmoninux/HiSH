@@ -18,7 +18,7 @@ export struct EditEmulator {
     if (!found) {
       this.emId = util.generateRandomUUID()
       const engine = this.engineParam === 'uml' ? 'uml' : 'qemu'
-      this.emulator = {
+      const emulator: Emulator = {
         id: this.emId,
         name: '',
         init: '/init',
@@ -30,8 +30,12 @@ export struct EditEmulator {
         sharedFolderReadonly: false,
         engine
       }
+      if (engine === 'uml') {
+        emulator.builtinImage = 'alpine'
+      }
+      this.emulator = emulator
     } else {
-      this.emulator = {
+      const emulator: Emulator = {
         id: found.id,
         name: found.name,
         init: found.init,
@@ -43,6 +47,10 @@ export struct EditEmulator {
         sharedFolderReadonly: found.sharedFolderReadonly,
         engine: found.engine
       }
+      if (found.builtinImage) {
+        emulator.builtinImage = found.builtinImage
+      }
+      this.emulator = emulator
     }
   }
 

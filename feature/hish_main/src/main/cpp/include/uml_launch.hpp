@@ -30,6 +30,60 @@ inline uint64_t UmlMemoryBytes(int memory_mib)
     return static_cast<uint64_t>(memory_mib) << 20;
 }
 
+// The device timezone rides the kernel command line: the kernel hands an
+// unrecognized key=value parameter to init's environment, and the login shell
+// inherits it, so the guest shows the device's local time on
+// already-materialized disks too. Two forms travel together:
+//   TZ=<POSIX offset>   "UTC-8" for UTC+8. libc parses it without looking at
+//                       zoneinfo, so it holds on every disk, including the
+//                       bare Alpine disks shipped before tzdata; a libc that
+//                       cannot resolve a zone falls back to UTC, which is why
+//                       the IANA name alone is not enough.
+//   hish_tz=<IANA>      e.g. Asia/Shanghai. A hint for guests whose init can
+//                       check zoneinfo: when the zone resolves there, the
+//                       guest prefers it (real zone abbreviation, DST rules).
+// Only IANA-style zone identifiers and the generated POSIX shape are
+// accepted, so nothing else can reach the command line through this channel.
+inline bool ValidUmlTimezone(const std::string &timezone)
+{
+    if (timezone.empty() || timezone.size() > 64)
+        return false;
+    const auto word = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    };
+    if (!word(timezone.front()))
+        return false;
+    for (const char c : timezone) {
+        if (!word(c) && c != '/' && c != '-' && c != '_' && c != '+')
+            return false;
+    }
+    return true;
+}
+
+// The POSIX offset form the launcher generates: "UTC", "UTC-8", "UTC+12:45".
+inline bool ValidUmlPosixTimezone(const std::string &timezone)
+{
+    if (timezone == "UTC")
+        return true;
+    if (timezone.size() < 5 || timezone.size() > 9)
+        return false;
+    if (timezone.compare(0, 3, "UTC") != 0 || (timezone[3] != '-' && timezone[3] != '+'))
+        return false;
+    const char *rest = timezone.c_str() + 4;
+    std::size_t digits = 0;
+    while (rest[digits] >= '0' && rest[digits] <= '9')
+        digits++;
+    if (digits < 1 || digits > 2)
+        return false;
+    rest += digits;
+    if (*rest == '\0')
+        return true;
+    if (rest[0] != ':' || (rest[1] < '0' || rest[1] > '5') || (rest[2] < '0' || rest[2] > '9') ||
+        rest[3] != '\0')
+        return false;
+    return true;
+}
+
 struct UmlLaunchInputs {
     int console_fd = -1;
     // Guest PID 1. The worker boots the root disk directly and passes this as
@@ -56,6 +110,10 @@ struct UmlLaunchInputs {
     bool enable_network = false;
     int memory_mib = 512;
     int cpu_count = 1;
+    // Device timezone, in the two forms of ValidUmlTimezone and
+    // ValidUmlPosixTimezone. Empty leaves the image default.
+    std::string timezone;       // IANA name, sent as hish_tz=<zone>
+    std::string timezone_posix; // POSIX offset, sent as TZ=<offset>
     // Host listeners forwarded into the guest, formatted for SLiRP:
     // "[tcp:|udp:][HOSTADDR:]HOSTPORT-[GUESTADDR:]GUESTPORT".
     std::vector<std::string> host_forwards;
@@ -134,6 +192,19 @@ public:
         // the first mount; the kernel still initializes a table when it
         // allocates from that block group.
         guest_args_.push_back("rootflags=noinit_itable");
+        // The device timezone reaches the guest environment through the
+        // kernel's unknown key=value hand-down; fixed order, POSIX offset
+        // first, IANA hint second.
+        if (!inputs.timezone_posix.empty()) {
+            if (!ValidUmlPosixTimezone(inputs.timezone_posix))
+                return -EINVAL;
+            guest_args_.push_back("TZ=" + inputs.timezone_posix);
+        }
+        if (!inputs.timezone.empty()) {
+            if (!ValidUmlTimezone(inputs.timezone))
+                return -EINVAL;
+            guest_args_.push_back("hish_tz=" + inputs.timezone);
+        }
         if (inputs.shared_folder_readonly)
             guest_args_.push_back("hish_shared_ro=1");
         guest_arg_ptrs_.reserve(guest_args_.size());

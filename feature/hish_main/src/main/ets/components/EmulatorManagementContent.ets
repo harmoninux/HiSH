@@ -94,6 +94,9 @@ export default struct EmulatorManagementContent {
       sharedFolderReadonly: item.sharedFolderReadonly,
       engine: item.engine
     };
+    if (item.builtinImage) {
+      emulatorToEdit.builtinImage = item.builtinImage
+    }
     const controller = new CustomDialogController({
       builder: CustomContentDialog({
         primaryTitle: item.name,

@@ -1,8 +1,15 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import napi from 'libhish_main.so'
-import { defaultEmulator, PortMapping } from '../model/Emulator'
+import {
+  defaultEmulator,
+  PortMapping,
+  normalizeBuiltinImage,
+  builtinImageSeedName,
+  builtinImageDiskName
+} from '../model/Emulator'
 import { getMemSize, memOptions } from './systemProfile'
+import { systemDateTime } from '@kit.BasicServicesKit'
 import deviceInfo from '@ohos.deviceInfo'
 
 const DOMAIN = 0x0000
@@ -25,9 +32,44 @@ interface VmOptions {
   vncPortMode: string  // 'local' | 'lan'
   vncPort: number      // VNC port number (e.g. 5900)
   engine: string       // 'qemu' | 'uml'
+  builtinImage?: string // UML 内置镜像：'alpine' | 'debian'
   emulatorId: string   // UML 内置种子盘的每模拟器磁盘名
   filesDir: string     // 应用数据目录（UML 引擎磁盘/资产位置）
   cacheDir: string     // 应用缓存目录（UML mconsole 管理目录位置）
+}
+
+// 设备时区的两种形式。内核把不认识的 key=value 启动参数交给 init 的环境
+// 变量，登录 shell 继承，guest 因此显示设备本地时间：
+// - POSIX 偏移（如 UTC-8 表示东八区）：libc 直接解析，不查 zoneinfo，
+//   旧镜像（未装 tzdata）同样生效；
+// - IANA 名（如 Asia/Shanghai）：镜像里的 init 在 zoneinfo 能解析时优先
+//   采用，显示正确的时区缩写并处理夏令时。
+// 读取 IANA 名失败时返回空，POSIX 偏移由设备时钟直接推导，不受影响。
+interface DeviceTimezone {
+  iana: string
+  posix: string
+}
+
+function deviceTimezone(): DeviceTimezone {
+  // getTimezoneOffset 返回分钟，西半球为正。POSIX TZ 的偏移符号相反：
+  // UTC-8 是东八区。
+  const offset = new Date().getTimezoneOffset()
+  let posix: string
+  if (offset === 0) {
+    posix = 'UTC'
+  } else {
+    const sign = offset < 0 ? '-' : '+'
+    const abs = Math.abs(offset)
+    const hours = Math.floor(abs / 60)
+    const minutes = abs % 60
+    posix = `UTC${sign}${hours}${minutes > 0 ? ':' + String(minutes).padStart(2, '0') : ''}`
+  }
+  try {
+    return { iana: systemDateTime.getTimezoneSync(), posix }
+  } catch (err) {
+    hilog.warn(DOMAIN, 'testTag', 'read device timezone failed: %{public}s', JSON.stringify(err))
+    return { iana: '', posix }
+  }
 }
 
 function startUmlVm(options: VmOptions): boolean {
@@ -54,10 +96,13 @@ function startUmlVm(options: VmOptions): boolean {
   // QEMU 的 hostfwd 省略宿主地址时监听 0.0.0.0；UML 的 SLiRP 省略时只监听
   // 127.0.0.1，这里显式写地址以保持两个引擎行为一致。
   const hostForwards = options.portMapping.map(it => `0.0.0.0:${it.host}-${it.guest}`)
+  const timezone = deviceTimezone()
   const imagePath = options.rootFilesystem ?? ''
-  // 内置 Alpine 用种子盘，首次启动展开到每模拟器独立的磁盘；自定义
-  // Native 镜像直接作为 ubd0d 使用，不再经过种子盘。
-  const diskName = imagePath ? '' : `hish-alpine-${options.emulatorId}.img`
+  // 内置镜像用种子盘，首次启动展开到每模拟器独立的磁盘；自定义 Native
+  // 镜像直接作为 ubd0d 使用，不再经过种子盘。
+  const builtinImage = normalizeBuiltinImage(options.builtinImage)
+  const diskName = imagePath ? '' : builtinImageDiskName(builtinImage, options.emulatorId)
+  const seedName = imagePath ? '' : builtinImageSeedName(builtinImage)
   return napi.startUmlVm({
     serialUnixSocket: options.serialUnixSocket,
     memory,
@@ -65,12 +110,15 @@ function startUmlVm(options: VmOptions): boolean {
     init: options.init.length > 0 ? options.init : '/init',
     imagePath,
     diskName,
+    seedName,
     sharedFolderDir: options.sharedFolder ?? '',
     sharedFolderReadonly: options.sharedFolderReadonly,
     usershareEnabled: usershare,
     hostForwards: hostForwards,
     filesDir: options.filesDir,
-    cacheDir: options.cacheDir
+    cacheDir: options.cacheDir,
+    timezone: timezone.iana,
+    timezonePosix: timezone.posix
   }) === true
 }
 
@@ -106,6 +154,10 @@ function startVm(options: VmOptions): boolean {
     "-device", "virtio-scsi-pci-non-transitional,id=scsi0,num_queues=" + options.cpu.toString() +
     ",virtqueue_size=256,iothread=iothread0",
     "-device", "scsi-hd,drive=hd0,bus=scsi0.0,logical_block_size=4096,physical_block_size=4096,rotation_rate=1,bootindex=1"]
+  // 与 UML 引擎相同：TZ=/hish_tz= 走内核命令行进 init 环境，guest 显示
+  // 设备本地时间
+  const timezone = deviceTimezone()
+  const timezoneParam = " TZ=" + timezone.posix + (timezone.iana.length > 0 ? " hish_tz=" + timezone.iana : "")
   const kernelParam = ["-append",
     "root=" + root + " rw rootfstype=ext4 rootwait console=tty0 console=ttyAMA0 consoleblank=0 " +
     "elevator=noop skew_tick=1 acpi=on " +
@@ -115,7 +167,7 @@ function startVm(options: VmOptions): boolean {
     "systemd.mask=run-lock.mount systemd.mask=sys-kernel-debug.mount systemd.mask=dev-hugepages.mount " +
     "cryptomgr.notests rodata=off rcupdate.rcu_cpu_stall_timeout=60 " +
     "rcu_expedited=1 init_on_free=0 init_on_alloc=1 page_poison=0 slub_debug=- " +
-    "TERM=xterm init=" + options.init]
+    "TERM=xterm init=" + options.init + timezoneParam]
   const monitor = ['-qmp', 'unix:' + options.qmpUnixSocket + ',server,nowait']
   const qga = [
     '-device', 'virtio-serial-pci-non-transitional,id=virtio-serial0',

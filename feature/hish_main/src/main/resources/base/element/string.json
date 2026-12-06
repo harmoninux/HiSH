@@ -1777,6 +1777,10 @@
       "value": "Alpine Linux (User mode)"
     },
     {
+      "name": "native_image_builtin_debian",
+      "value": "Debian GNU/Linux (User mode)"
+    },
+    {
       "name": "default_rootfs_image_name",
       "value": "Alpine Linux (QEMU)"
     },

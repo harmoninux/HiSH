@@ -1,4 +1,4 @@
-import { Emulator } from '../model/Emulator';
+import { Emulator, normalizeBuiltinImage, builtinImageDiskName } from '../model/Emulator';
 import readQcow2VirtualSize from '../lib/readQcow2VirtualSize';
 import appOption from '../model/appOption';
 import { util } from '@kit.ArkTS';
@@ -35,7 +35,8 @@ export default struct EmulatorItem {
           return 0
         }
       }
-      const builtin = this.filesDir + '/vm/uml/hish-alpine-' + this.emulator.id + '.img'
+      const builtin = this.filesDir + '/vm/uml/' +
+        builtinImageDiskName(normalizeBuiltinImage(this.emulator.builtinImage), this.emulator.id)
       try {
         return fs.statSync(builtin).size
       } catch (e) {

@@ -6,7 +6,8 @@ import {
   ImageFormat,
   RootFilesystem,
   UML_BUILTIN_DISK_SIZE,
-  UML_BUILTIN_IMAGE_ID
+  UML_BUILTIN_IMAGE_ID,
+  UML_DEBIAN_BUILTIN_IMAGE_ID
 } from "../model/Emulator"
 import { RepeatGrid } from "../components/RepeatGrid"
 import { common } from "@kit.AbilityKit";
@@ -29,6 +30,11 @@ interface RootfsItem {
   builtin?: boolean
   // QEMU 默认镜像按引擎命名区分
   qemuDefault?: boolean
+}
+
+interface BuiltinImageEntry {
+  id: string
+  name: string
 }
 
 interface DetailInfo {
@@ -313,8 +319,12 @@ export default struct RootfsManagementContent {
     return true
   }
 
+  private isBuiltinImage(item: RootFilesystem): boolean {
+    return item.id === UML_BUILTIN_IMAGE_ID || item.id === UML_DEBIAN_BUILTIN_IMAGE_ID
+  }
+
   private editRootfsName(item: RootFilesystem) {
-    if (item.id === defaultRootfs.id || item.id === UML_BUILTIN_IMAGE_ID) {
+    if (item.id === defaultRootfs.id || this.isBuiltinImage(item)) {
       this.promptAction.showToast({
         message: $r('app.string.msg_default_rootfs_edit'),
         duration: 3000
@@ -327,7 +337,7 @@ export default struct RootfsManagementContent {
   }
 
   deleteRootFilesystem(item: RootFilesystem) {
-    if (item.id === defaultRootfs.id || item.id === UML_BUILTIN_IMAGE_ID) {
+    if (item.id === defaultRootfs.id || this.isBuiltinImage(item)) {
       this.promptAction.showToast({
         message: $r('app.string.msg_default_rootfs_delete'),
         duration: 3000
@@ -371,7 +381,7 @@ export default struct RootfsManagementContent {
 
   async exportRootFilesystem(item: RootFilesystem) {
 
-    if (item.id === UML_BUILTIN_IMAGE_ID) {
+    if (this.isBuiltinImage(item)) {
       this.promptAction.showToast({
         message: $r('app.string.msg_builtin_image_export'),
         duration: 3000
@@ -407,7 +417,7 @@ export default struct RootfsManagementContent {
    * 显示磁盘信息
    */
   private async showDiskInfo(item: RootFilesystem): Promise<void> {
-    if (item.id === UML_BUILTIN_IMAGE_ID) {
+    if (this.isBuiltinImage(item)) {
       this.detailInfo = undefined
       this.builtinDetail = true
       this.nativeDetail = {
@@ -594,20 +604,32 @@ export default struct RootfsManagementContent {
     this.rootfsItems.splice(0, this.rootfsItems.length)
 
     setTimeout(() => {
-      // UML 内置 Alpine 由种子盘展开，和 QEMU 默认镜像一样在列表首位展示
+      // UML 内置镜像由种子盘展开，和 QEMU 默认镜像一样在列表前部展示
       if (napi.isUmlAvailable()) {
-        this.rootfsItems.push({
-          model: {
+        const builtinNames: BuiltinImageEntry[] = [
+          {
             id: UML_BUILTIN_IMAGE_ID,
-            name: '',
-            path: '',
-            format: 'raw'
+            name: getContext(this).resourceManager.getStringSync($r('app.string.native_image_builtin').id)
           },
-          format: 'raw',
-          fileSize: '-',
-          virtualSize: (UML_BUILTIN_DISK_SIZE / (1024 * 1024 * 1024)).toFixed(1) + ' GB',
-          builtin: true
-        })
+          {
+            id: UML_DEBIAN_BUILTIN_IMAGE_ID,
+            name: getContext(this).resourceManager.getStringSync($r('app.string.native_image_builtin_debian').id)
+          }
+        ]
+        for (const builtin of builtinNames) {
+          this.rootfsItems.push({
+            model: {
+              id: builtin.id,
+              name: builtin.name,
+              path: '',
+              format: 'raw'
+            },
+            format: 'raw',
+            fileSize: '-',
+            virtualSize: (UML_BUILTIN_DISK_SIZE / (1024 * 1024 * 1024)).toFixed(1) + ' GB',
+            builtin: true
+          })
+        }
       }
       for (let i = 0; i < this.roots.length; i++) {
         const it = this.roots[i]
@@ -650,11 +672,9 @@ struct RootFilesystemItem {
   build() {
     Column() {
       Row() {
-        Text(this.value.builtin
-          ? $r('app.string.native_image_builtin')
-          : this.value.qemuDefault
-            ? $r('app.string.default_rootfs_image_name')
-            : this.value.model.name)
+        Text(this.value.qemuDefault
+          ? $r('app.string.default_rootfs_image_name')
+          : this.value.model.name)
           .fontSize($r('sys.float.Body_L'))
           .fontColor($r('sys.color.font_primary'))
           .ellipsisMode(EllipsisMode.END)

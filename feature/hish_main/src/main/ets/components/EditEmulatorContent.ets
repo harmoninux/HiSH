@@ -1,6 +1,15 @@
 import { cpuOptions, getCpuCount, getMemSize, memOptions } from "../lib/systemProfile"
 import napi from 'libhish_main.so'
-import { defaultRootfs, Emulator, ImageFormat, RootFilesystem, UML_BUILTIN_IMAGE_ID } from "../model/Emulator"
+import {
+  BuiltinImage,
+  defaultRootfs,
+  Emulator,
+  ImageFormat,
+  normalizeBuiltinImage,
+  RootFilesystem,
+  UML_BUILTIN_IMAGE_ID,
+  UML_DEBIAN_BUILTIN_IMAGE_ID
+} from "../model/Emulator"
 import { PortMappingEdit, PortMappingItem } from "./PortMappingEdit"
 import ReactiveGrid from "./ReactiveGrid"
 import { BlockTitle, SettingBlockStyle, SettingItem } from "./SettingsBase"
@@ -16,6 +25,7 @@ interface ImageChoice {
   path: string
   format: ImageFormat
   builtin: boolean
+  builtinImage?: BuiltinImage
 }
 
 interface UmlCapabilitiesInfo {
@@ -88,7 +98,15 @@ export default struct EditEmulatorContent {
         name: this.getResourceString('native_image_builtin') ?? 'Alpine Linux (User mode)',
         path: '',
         format: 'raw',
-        builtin: true
+        builtin: true,
+        builtinImage: 'alpine'
+      }, {
+        id: UML_DEBIAN_BUILTIN_IMAGE_ID,
+        name: this.getResourceString('native_image_builtin_debian') ?? 'Debian GNU/Linux (User mode)',
+        path: '',
+        format: 'raw',
+        builtin: true,
+        builtinImage: 'debian'
       }]
       rootfs
         .filter(it => (it.format ?? this.inferFormat(it.path)) === 'raw')
@@ -124,7 +142,9 @@ export default struct EditEmulatorContent {
 
   private selectInitialImage(): void {
     if (this.emulator.engine === 'uml' && this.emulator.rootFilesystem.length === 0) {
-      this.setInitialImage(0)
+      const image = normalizeBuiltinImage(this.emulator.builtinImage)
+      const index = this.imageChoices.findIndex(it => it.builtin && it.builtinImage === image)
+      this.setInitialImage(index >= 0 ? index : 0)
       return
     }
     if (this.emulator.rootFilesystem.length > 0) {
@@ -476,13 +496,15 @@ export default struct EditEmulatorContent {
           const vmBaseDir = AppStorage.get(appOption.vmBaseDir) as string
           const selected = this.selectedImage()
           if (selected && selected.builtin) {
-            // 内置 Alpine 由 worker 从种子盘展开，每台模拟器使用独立磁盘名
+            // 内置镜像由 worker 从对应种子盘展开，每台模拟器使用独立磁盘名
             this.emulator.rootFilesystem = ''
+            this.emulator.builtinImage = selected.builtinImage ?? 'alpine'
           } else if (selected) {
             const target = vmBaseDir + '/' + this.emulator.id +
               (selected.format === 'raw' ? '.img' : '.qcow2')
             await copyFile(selected.path, target)
             this.emulator.rootFilesystem = target
+            this.emulator.builtinImage = undefined
           }
         }
 

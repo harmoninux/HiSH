@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# busybox udhcpc hook for the HiSH Debian guest. The Debian base image has no
+# DHCP client; busybox-static provides udhcpc. This script applies the lease
+# with busybox ifconfig/route and writes the resolver from $dns.
+
+RESOLV_CONF=/etc/resolv.conf
+
+case "$1" in
+    deconfig)
+        /bin/busybox ifconfig "$interface" 0.0.0.0 2>/dev/null
+        ;;
+    bound|renew)
+        /bin/busybox ifconfig "$interface" "$ip" netmask "$mask" up
+        /bin/busybox route add default gw "$router" dev "$interface" 2>/dev/null
+        : > "$RESOLV_CONF"
+        for server in $dns; do
+            printf 'nameserver %s\n' "$server" >> "$RESOLV_CONF"
+        done
+        ;;
+esac
