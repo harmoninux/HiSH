@@ -9,7 +9,7 @@ HiSH 的 `engine=uml` 使用 [uml-ohos](https://atomgit.com/realhackeris/uml-oho
 | `build.sh` | 一键构建：内核、worker、种子盘、extent 容器、装配、验收 |
 | `stage-artifacts.sh` | 校验产物、更新清单、生成合同头、装配进 HiSH |
 | `check-artifacts.sh` | 验收：清单、主机检查、落位文件、HAP 构建与包内抽查 |
-| `kernel/shell.tsv`、`kernel/shell.config` | HiSH 内核清单：arm64、system、network、hostfs，另开 Magic SysRq |
+| `kernel/shell.tsv`、`kernel/shell.config` | HiSH 内核清单：arm64、system、network、hostfs，另开 Magic SysRq、Docker 前置与 ISO 挂载驱动 |
 | `guest/alpine-init`、`guest/debian-init` | Alpine / Debian guest 的 PID 1 |
 | `guest/init-systemd` | systemd 发行版的 User mode Linux 镜像参考 `/init` |
 | `guest/motd`、`guest/motd-debian`、`guest/rc-start`、`guest/interfaces` | 登录文案、OpenRC 启动脚本、DHCP 网络配置 |
