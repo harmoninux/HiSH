@@ -11,7 +11,7 @@
 # foreground command is not handled until that command exits, which for an
 # interactive shell means never.
 #
-# HostFS slots: 0 is the HiSH shared folder (/mnt/shared), 1 the 2in1
+# HostFS slots: 0 is the HiSH shared folder (/mnt/share), 1 the 2in1
 # usershare (/mnt/usershare). A mount selects its slot with hostfs=<n>. For a
 # shared folder the user marked read-only the launcher adds hish_shared_ro=1
 # to the kernel command line. A slot the host did not hand over fails to mount
@@ -77,7 +77,7 @@ mkdir -p /dev /proc /sys /run
 mount -t devtmpfs devtmpfs /dev || echo '[HiSH] Mount failed: /dev' >&2
 mount -t proc proc /proc || echo '[HiSH] Mount failed: /proc' >&2
 mount -t sysfs sysfs /sys || echo '[HiSH] Mount failed: /sys' >&2
-mkdir -p /dev/pts /mnt/shared /mnt/usershare /root
+mkdir -p /dev/pts /mnt/share /mnt/usershare /root
 # The kernel does not apply the disk's name; only the guest's PID 1 can
 # set it. The host check runs the script as an ordinary process, so skip there.
 if [ "$$" = 1 ]; then
@@ -106,7 +106,7 @@ done
 if [ -n "$hish_tz" ] && [ -e "/usr/share/zoneinfo/$hish_tz" ]; then
     export TZ="$hish_tz"
 fi
-mount -t hostfs none /mnt/shared -o "$shared_options" || echo '[HiSH] Shared folder unavailable' >&2
+mount -t hostfs none /mnt/share -o "$shared_options" || echo '[HiSH] Shared folder unavailable' >&2
 mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || echo '[HiSH] User share unavailable' >&2
 
 # udhcpc stays in the foreground once it has a lease, so it is a job of its

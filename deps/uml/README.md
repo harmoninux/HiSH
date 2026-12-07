@@ -95,7 +95,7 @@ bash deps/uml/check-artifacts.sh        # 只验收
 - **启动**：`napi_uml.cpp` 用 `dlopen` 打开 `libuml_shell_worker.so`，核对启动合同摘要和内核导入摘要后调用 `UmlWorkerRun(UmlLaunchRequest*)`。内核合同格式 2 另带桥接 ABI 版本与指纹，装配脚本把它们和 worker 导出的 `UML_BRIDGE_ABI` 比对；该身份不在运行期校验，因为内核与两个 worker 同包装配，装配时比对即可发现混用。`deps/uml/abi/uml_worker_abi.h` 是 HiSH 自己的声明，`tests/check_uml_abi_layout.cpp` 在构建机上把它与 uml-ohos 的头文件逐字段比对。
 - **控制台**：终端连 serial unix socket，中继线程接到内核控制台的 socketpair，`hvc0` 为 guest 控制台。行首的 `\x1a` 是 HiSH 的关机命令，在中继侧拦截，不进入 guest。
 - **停止**：关机阶梯依次经内核管理控制台发 `sync`、`poweroff`、`sysrq i`，每级等待 guest 结束；都不生效时断开控制台描述符结束内核。
-- **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/shared`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
+- **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/share`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
 - **端口映射**：每条映射在 guest 网卡打开前注册到 SLiRP，最多 16 条，只支持 IPv4。省略地址时宿主默认 `127.0.0.1`、guest 默认 DHCP 租约 `10.0.2.15`；HiSH 为与 QEMU 对齐显式绑定 `0.0.0.0`。宿主端口被占用或低于 1024 时该条映射不生效，网络本身仍会启动。
 - **guest**：主机名 `hish`，登录 shell 从 `/root` 启动；启动前清屏并显示 uptime 与 `/etc/motd`，与 QEMU 引擎一致。Alpine 镜像的 OpenRC 已安装但开机不启动，`rc-start` 启动，和 QEMU 相同；`/etc/apk/repositories` 指向阿里云镜像。Debian 镜像使用 bash 和 apt，源指向阿里云；slim 基底不带 init 系统，busybox 提供 DHCP 客户端、hostname 和关机 applet。
 - **时区**：启动参数以两种形式携带设备时区，内核把未识别的 `key=value` 参数交给 init 的环境变量，登录 shell 继承，guest 显示设备本地时间；已物化的旧磁盘同样生效，不依赖镜像更新。`TZ=<POSIX 偏移>`（如 `UTC-8` 表示东八区）由 libc 直接解析、不查 zoneinfo，任何镜像都生效；`hish_tz=<IANA 名>`（如 `Asia/Shanghai`）是提示，guest 的 `/init` 在 `/usr/share/zoneinfo` 能解析该名字时改用它，显示真实时区缩写并处理夏令时，解析不了则保留 `TZ=`。两种种子盘内置 UTC+8 默认（`/etc/localtime`，Alpine 另有 musl 的 `/etc/TZ`，tzdata 已离线安装），启动参数缺席时兜底。启动请求侧只接受 IANA 风格的名字和固定形状的 POSIX 偏移，非法值在 napi 侧丢弃并记日志，不阻塞启动。

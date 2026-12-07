@@ -48,6 +48,18 @@ begin_guest_disk "$profile" "$3"
 verify_rootfs_archive "$base" "$hish/debian-arm64.sha256"
 "${root_cmd[@]}" tar --numeric-owner -xzpf "$base" -C "$rootfs"
 
+# The debuerreotype slim tarball ships /var/lib/apt/lists leftovers from its
+# own build mirror: a stale trixie InRelease and 0-byte Packages.lz4
+# placeholders. On first apt update apt Hits the stale InRelease, skips
+# refetching those indexes, and fails LZ4-decompressing the empty files
+# (observed as LZ4F "Unexpected end of file"). Start clean; apt recreates
+# what it needs under lists/partial.
+"${root_cmd[@]}" rm -rf "$rootfs/var/lib/apt/lists"
+"${root_cmd[@]}" install -d -m 0755 "$rootfs/var/lib/apt/lists/partial"
+leftovers=$(ls -A "$rootfs/var/lib/apt/lists" | grep -v '^partial$' || true)
+[[ -z $leftovers ]] ||
+    { printf 'apt list leftovers survived the purge: %s\n' "$leftovers" >&2; exit 1; }
+
 # busybox-static is the standalone applet set. Debian slim ships no iproute2,
 # DHCP client, hostname or poweroff; the init uses busybox for all of them.
 printf '%s  %s\n' c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c "$busybox" |

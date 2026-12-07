@@ -345,7 +345,7 @@ def mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root):
     if index_of("tmpfs", "/tmp") is not None:
         return fail("the guest mounts a tmpfs on /tmp; keep /tmp on the root filesystem")
 
-    hostfs = next((index for index, words in enumerate(calls) if "/mnt/shared" in words), None)
+    hostfs = next((index for index, words in enumerate(calls) if "/mnt/share" in words), None)
     for fstype, target in required:
         index = index_of(fstype, target)
         if index is None:
@@ -373,7 +373,7 @@ def shared_folder_mount_options(init_script, busybox, qemu, alpine_root, readonl
                 return words[words.index("-o") + 1].split(",") if "-o" in words else []
         return None
 
-    shared, usershare = options("/mnt/shared"), options("/mnt/usershare")
+    shared, usershare = options("/mnt/share"), options("/mnt/usershare")
     if shared is None:
         return fail(f"{label}: the shared folder is never mounted")
     if "hostfs=0" not in shared:
