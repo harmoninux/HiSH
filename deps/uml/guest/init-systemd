@@ -21,7 +21,7 @@ mount -t sysfs sysfs /sys 2>/dev/null || true
 # /tmp stays on the root filesystem: a tmpfs is capped at half of the guest
 # RAM, too small for package installers that unpack large archives (a single
 # arm64 binary can be about 258 MiB).
-mkdir -p /dev/pts /tmp /mnt/shared /mnt/usershare
+mkdir -p /dev/pts /tmp /mnt/share /mnt/usershare
 chmod 1777 /tmp
 find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
 mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts 2>/dev/null || true
@@ -30,7 +30,7 @@ shared_options=hostfs=0,nodev,nosuid
 for parameter in $(cat /proc/cmdline); do
     [ "$parameter" = hish_shared_ro=1 ] && shared_options="$shared_options,ro"
 done
-mount -t hostfs none /mnt/shared -o "$shared_options" || \
+mount -t hostfs none /mnt/share -o "$shared_options" || \
     echo '[HiSH] Shared folder unavailable' >&2
 mount -t hostfs none /mnt/usershare -o hostfs=1,nodev,nosuid || true
 
