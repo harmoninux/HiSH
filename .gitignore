@@ -26,4 +26,4 @@
 .vscode
 .superpowers
 /docs/superpowers
-.temp
+__pycache__/
