@@ -11,7 +11,7 @@
 可以选择下面任一方法获取HiSH：
 
 - 通过[应用市场](https://appgallery.huawei.com/app/detail?id=app.hackeris.hish)安装（因应用市场政策限制，不支持JIT，运行效率一般）
-- 从[Releases](https://github.com/harmoninux/HiSH/releases)下载hap文件，自行签名后安装到设备或模拟器（支持JIT，运行效率更高。安装方法见：[使用教程](https://github.com/harmoninux/HiSH/discussions/130)）
+- 从[Releases](https://github.com/harmoninux/HiSH/releases)下载hap文件，自行签名后安装到设备或模拟器（安装方法见：[使用教程](https://github.com/harmoninux/HiSH/discussions/130)）
 - 使用 DevEco Studio 编译源码安装，参考 [构建并安装HAP](#构建hap)（支持JIT，运行效率更高）
 
 ## 核心功能
@@ -20,8 +20,6 @@
 - 网络支持，并支持端口转发
 - Alpine Linux根文件系统
 - User mode Linux引擎：内置Alpine / Debian镜像（128 GiB动态磁盘），内核随应用内置，开机即用
-- ISO镜像挂载（loop + iso9660/UDF）
-- 时区跟随设备
 - 虚拟按键（Tab/Ctrl/Esc/Shift/Fn/方向键）
 - 共享文件夹（挂载到`/mnt/share`）
 - Docker（Alpine与Debian镜像内可用）
