@@ -2,7 +2,7 @@
 
 [GitHub](https://github.com/harmoninux/HiSH) | [GitCode](https://gitcode.com/realhackeris/HiSH) | [Gitee](https://gitee.com/hackeris/HiSH) | [English](README_EN.md)
 
-在HarmonyOS设备上运行Linux Shell。基于[qemu-ohos](https://github.com/harmoninux/qemu)，支持2in1(PC)、平板和手机。
+在HarmonyOS设备上运行Linux Shell。提供两种引擎：基于[qemu-ohos](https://github.com/harmoninux/qemu)的 QEMU 全系统模拟引擎，以及基于[Kernarium](https://github.com/imxieyi/Kernarium)的 User mode Linux 引擎（内核随应用内置）。支持2in1(PC)、平板和手机。
 
 ![多设备运行](docs/images/devices.png)
 
@@ -19,10 +19,24 @@
 - 完整的arm64 Linux内核
 - 网络支持，并支持端口转发
 - Alpine Linux根文件系统
+- User mode Linux引擎：内置Alpine / Debian镜像（128 GiB动态磁盘），内核随应用内置，开机即用
+- ISO镜像挂载（loop + iso9660/UDF）
+- 时区跟随设备
 - 虚拟按键（Tab/Ctrl/Esc/Shift/Fn/方向键）
-- 共享文件夹
+- 共享文件夹（挂载到`/mnt/share`）
+- Docker（Alpine与Debian镜像内可用）
 - JIT（Pad/2in1设备支持，Phone设备不支持）
 - 镜像导入（[Ubuntu24.04镜像](https://github.com/harmoninux/linux-config/releases/download/rootfs-20251213/ubuntu-base-24.04.zip) / [Debian12镜像](https://github.com/harmoninux/linux-config/releases/download/release-20251129-debian/debian12.zip)）
+
+## 两种引擎
+
+| | QEMU 引擎 | User mode Linux 引擎 |
+|---|---|---|
+| 原理 | 全系统模拟（JIT/TCI） | User mode Linux，内核随应用内置 |
+| 内核与镜像 | 需单独下载，支持导入第三方镜像 | 内置 Alpine / Debian，开箱即用 |
+| 图形界面 | VNC | 暂不支持 |
+| Docker | 支持 | 支持 |
+| ISO 挂载 | 支持 | 支持 |
 
 ## 使用指南
 
@@ -36,11 +50,16 @@ QQ群二维码
 
 ## 授权许可
 
+HiSH 本体以 MIT 许可证发布。
+
+User mode Linux 引擎随包分发 GPL-2.0 的内核与 shell worker（基于 [Kernarium](https://github.com/imxieyi/Kernarium) 与 [uml-ohos](https://atomgit.com/realhackeris/uml-ohos)）。应用内"设置 → 开源许可"页面列出全部第三方组件的版权、许可与源码链接。
+
 使用本项目代码，按照[惯例](https://www.n.cn/share/r1/d256b59a563047a3a052e58042ae2547)需在软件本体"关于"中注明基于本项目（HiSH）以及本项目的仓库地址。
 
 # 构建指南
 
 - HAP包
+- User mode Linux引擎（可选）
 - libqemu-system库（可选）
 - Linux内核（可选）
 - 根文件系统（可选）
@@ -57,6 +76,17 @@ QQ群二维码
   - [feature/hish_main/src/main/resources/rawfile/vm/rootfs_aarch64.qcow2](https://github.com/harmoninux/linux-config/releases/download/rootfs-20260117/rootfs_aarch64.qcow2)
 * 在DevEco Studio中构建项目（默认构建`product/tablet`，如需同时构建Phone版，取消`build-profile.json5`中phone模块的注释）
 * 签名后在设备或模拟器上运行。参考 [本地真机运行应用](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-run-device) | [自动签名-未关联注册应用](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-signing#section151231211105010)
+
+## 构建 User mode Linux 引擎（可选）
+
+在 Linux 构建机上一键构建 UML 内核、shell worker 与内置镜像（含验收）：
+
+```shell
+export TOOL_HOME=/path/to/command-line-tools
+bash deps/uml/build.sh
+```
+
+首次构建需要联网（拉取 Kernarium、重放 Linux 源码、下载镜像输入）；`--clean` 从零重建，`--no-hap` 跳过 HAP 构建。依赖、产物路径与验收判据见 [deps/uml/README.md](deps/uml/README.md)。
 
 ## 构建libqemu-system（可选）
 
