@@ -10,9 +10,9 @@ Run Linux Shell on HarmonyOS devices! Two engines are provided: the QEMU full-sy
 
 You can try one of following methods to get HiSH:
 
-- Install from [AppGallery](https://appgallery.huawei.com/app/detail?id=app.hackeris.hish) (JIT not supported, run slower)
+- Install from [AppGallery](https://appgallery.huawei.com/app/detail?id=app.hackeris.hish)
 - Download hap from [Releases page](https://github.com/harmoninux/HiSH/releases) and signed by yourself, then install to your device or emulator
-- Build from source code in DevEco Studio, see [Build and install HAP](#build-hap) (JIT suported, runs faster)
+- Build from source code in DevEco Studio, see [Build and install HAP](#build-hap)
 
 ## Core Features
 

@@ -10,9 +10,9 @@
 
 可以选择下面任一方法获取HiSH：
 
-- 通过[应用市场](https://appgallery.huawei.com/app/detail?id=app.hackeris.hish)安装（因应用市场政策限制，不支持JIT，运行效率一般）
+- 通过[应用市场](https://appgallery.huawei.com/app/detail?id=app.hackeris.hish)安装
 - 从[Releases](https://github.com/harmoninux/HiSH/releases)下载hap文件，自行签名后安装到设备或模拟器（安装方法见：[使用教程](https://github.com/harmoninux/HiSH/discussions/130)）
-- 使用 DevEco Studio 编译源码安装，参考 [构建并安装HAP](#构建hap)（支持JIT，运行效率更高）
+- 使用 DevEco Studio 编译源码安装，参考 [构建并安装HAP](#构建hap)
 
 ## 核心功能
 
