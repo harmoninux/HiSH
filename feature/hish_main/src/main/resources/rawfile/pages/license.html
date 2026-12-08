@@ -39,6 +39,36 @@
 
 <body>
    <div class="item">
+      <a href="https://github.com/harmoninux/hish">HiSH</a>
+      <pre>Copyright (C) hackeris
+
+HiSH itself (the application UI, launcher and build chain) is
+released under the MIT license. The remaining entries on this page
+are the third-party software distributed with the package and their
+license notices.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+</pre>
+   </div>
+   <div class="item">
       <a href="https://gitlab.com/qemu-project/qemu">QEMU</a>
       <pre>The QEMU distribution includes both the QEMU emulator and
 various firmware files.  These are separate programs that are
@@ -436,6 +466,101 @@ proprietary programs.  If your program is a subroutine library, you may
 consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Library General
 Public License instead of this License.
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://github.com/imxieyi/Kernarium">Kernarium</a>
+      <pre>Copyright (C) imxieyi and the Kernarium contributors
+
+User mode Linux build chain and runtime. The UML kernel and the
+shell worker shipped with this application are built from a pinned
+revision of Kernarium.
+
+License: GNU General Public License v2 or later (GPL-2.0-or-later).
+The full license text is included in this page under the libvncserver
+entry.
+
+Source: https://github.com/imxieyi/Kernarium
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://atomgit.com/realhackeris/uml-ohos">uml-ohos</a>
+      <pre>HarmonyOS UML port patches and the generic shell worker.
+libuml_shell_worker.so shipped with this application is built from
+its sources and patches.
+
+License: GNU GPL v2 or later (GPL-2.0-or-later).
+
+Source: https://atomgit.com/realhackeris/uml-ohos
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://kernel.org">Linux kernel</a>
+      <pre>Copyright (C) Linus Torvalds and the Linux kernel contributors
+
+User mode Linux 6.18 kernel (with the OHOS UML port patches and the
+HiSH kernel fragments). libuml_kernel_image.so shipped with this
+application is built from it.
+
+License: GNU General Public License v2 (GPL-2.0), including the
+Linux syscall note exception
+(LICENSES/exceptions/Linux-syscall-note).
+
+Source: https://kernel.org
+The OHOS port patches, kernel fragments and build scripts are open
+sourced with the HiSH source repository.
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://www.busybox.net">BusyBox</a>
+      <pre>Copyright (C) Erik Andersen and the BusyBox contributors
+
+busybox-static shipped inside the Debian seed image (provides
+losetup, DHCP, hostname and other applets).
+
+License: GNU General Public License v2 (GPL-2.0); the full text is
+included in this page under the libvncserver entry.
+
+Source: https://busybox.net
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://www.alpinelinux.org">Alpine Linux minirootfs</a>
+      <pre>The Alpine seed image is shipped with the application. Every
+package inside the image (busybox, musl, apk-tools, ...) keeps its
+own copyright and license files (LICENSE / *-license).
+
+Distributed by Alpine Linux (https://www.alpinelinux.org)
+Source: https://gitlab.alpinelinux.org/alpine
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://www.debian.org">Debian GNU/Linux (trixie)</a>
+      <pre>The Debian seed image is shipped with the application. The
+copyright and license file of every package inside the image is
+located at /usr/share/doc/&lt;package&gt;/copyright.
+
+Debian copyright notice: https://www.debian.org/legal
+Source: https://sources.debian.org
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://gitlab.freedesktop.org/slirp/libslirp">libslirp</a>
+      <pre>The user space TCP/IP stack for the UML guest network,
+statically linked into the shell worker.
+
+License: BSD style license (see the COPYING file of its source).
+Source: https://gitlab.freedesktop.org/slirp/libslirp
+</pre>
+   </div>
+   <div class="item">
+      <a href="https://gitlab.gnome.org/GNOME/glib">GLib</a>
+      <pre>Base library statically linked into the shell worker.
+
+License: GNU Lesser General Public License v2.1 or later
+(LGPL-2.1-or-later).
+
+Source: https://gitlab.gnome.org/GNOME/glib
 </pre>
    </div>
 </body>
