@@ -2,7 +2,7 @@
 
 [GitHub](https://github.com/harmoninux/HiSH) | [GitCode](https://gitcode.com/realhackeris/HiSH) | [Gitee](https://gitee.com/hackeris/HiSH) | [中文](README.md)
 
-Run Linux Shell on HarmonyOS devices! Based on [qemu-ohos](https://github.com/harmoninux/qemu), both 2in1(PC), Tablet and Phone are supported.
+Run Linux Shell on HarmonyOS devices! Two engines are provided: the QEMU full-system emulation engine based on [qemu-ohos](https://github.com/harmoninux/qemu), and the User mode Linux engine based on [Kernarium](https://github.com/imxieyi/Kernarium) with the kernel built into the app. Both 2in1(PC), Tablet and Phone are supported.
 
 ![On multiple devices](docs/images/devices.png)
 
@@ -19,14 +19,29 @@ You can try one of following methods to get HiSH:
 - Complete arm64 Linux kernel
 - Networking with port forwarding
 - Alpine Linux rootfs
+- User mode Linux engine: built-in Alpine / Debian images (128 GiB dynamic disks), kernel shipped with the app, ready at first boot
+- ISO image mounting (loop + iso9660/UDF)
+- Timezone follows the device
 - Virtual Keys (Tab/Ctrl/Esc/Up/Down/Left/Right)
-- Shared Folder
+- Shared Folder (mounted at `/mnt/share`)
+- Docker (available inside the Alpine and Debian images)
 - JIT (Supported on Pad/2in1, not supported on Phone)
 - Image import（[Ubuntu24.04](https://github.com/harmoninux/linux-config/releases/download/rootfs-20251213/ubuntu-base-24.04.zip) / [Debian12](https://github.com/harmoninux/linux-config/releases/download/release-20251129-debian/debian12.zip)）
+
+## Two Engines
+
+| | QEMU engine | User mode Linux engine |
+|---|---|---|
+| Principle | Full-system emulation (JIT/TCI) | User mode Linux, kernel shipped with the app |
+| Kernel & images | Download separately, third-party images importable | Built-in Alpine / Debian, ready at first boot |
+| GUI | VNC | Not yet |
+| Docker | Supported | Supported |
+| ISO mounting | Supported | Supported |
 
 # How to build
 
 - HAP bundle
+- User mode Linux engine (optional)
 - libqemu-system (optional)
 - Linux kernel (optional)
 - rootfs (optional)
@@ -43,6 +58,22 @@ You can try one of following methods to get HiSH:
   - [feature/hish_main/src/main/resources/rawfile/vm/rootfs_aarch64.qcow2](https://github.com/harmoninux/linux-config/releases/download/rootfs-20260117/rootfs_aarch64.qcow2)
 - Build project in DevEco Studio
 - Sign and run in your device or emulator. See [Running Your App on a Local Real Device](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-run-device) | [Signing an App Not Associated with a Registered App](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-signing#section151231211105010)
+
+## Build User mode Linux engine (Optional)
+
+Build the UML kernel, shell worker and built-in images (with acceptance
+checks) in one shot on a Linux build machine:
+
+```shell
+export TOOL_HOME=/path/to/command-line-tools
+bash deps/uml/build.sh
+```
+
+The first build needs network access (cloning Kernarium, replaying the
+Linux sources, downloading the image inputs); `--clean` rebuilds from
+scratch and `--no-hap` skips the HAP build. See
+[deps/uml/README.md](deps/uml/README.md) for dependencies, output
+locations and acceptance criteria.
 
 ## Build libqemu-system (Optional)
 
@@ -130,6 +161,19 @@ sudo umount /mnt/rootfs
 qemu-img convert -p -f raw -O qcow2 rootfs.img rootfs.qcow2
 ```
 - Put `rootfs.qcow2` to `feature/hish_main/src/main/resources/rawfile/vm/rootfs_aarch64.qcow2`
+
+# License
+
+HiSH itself is released under the MIT license.
+
+The User mode Linux engine ships GPL-2.0 kernel and shell worker
+binaries (based on [Kernarium](https://github.com/imxieyi/Kernarium)
+and [uml-ohos](https://atomgit.com/realhackeris/uml-ohos)). The
+"Settings → Open Source License" page inside the app lists every
+third-party component with its copyright, license and source link.
+
+If you use code from this project, please credit HiSH and its
+repository in the "About" page of your app.
 
 # Star History
 
