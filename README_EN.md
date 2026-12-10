@@ -20,6 +20,7 @@ You can try one of following methods to get HiSH:
 - Networking with port forwarding
 - Alpine Linux rootfs
 - User mode Linux engine: built-in Alpine / Debian images (128 GiB dynamic disks), kernel shipped with the app, ready at first boot
+- Terminal tabs in the User mode engine, sharing one kernel, filesystem and process table (older images keep a single tab)
 - Virtual Keys (Tab/Ctrl/Esc/Up/Down/Left/Right)
 - Shared Folder (mounted at `/mnt/share`)
 - Docker (available inside the Alpine and Debian images)

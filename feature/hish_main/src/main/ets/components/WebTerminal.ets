@@ -20,6 +20,11 @@ import {
 
 const DOMAIN = 0x0000;
 
+interface TerminalTab {
+  slot: number
+  title: string
+}
+
 const VKeyMetrics = getVirtualKeyMetrics(deviceInfo.deviceType)
 const VKeyMargin = VKeyMetrics.margin;
 const VKeyPadding = VKeyMetrics.padding;
@@ -31,6 +36,16 @@ const VKeyRadius = VKeyMetrics.radius;
 @Component
 export default struct WebTerminal {
   @Require virtKeyEnabled: boolean = true
+  @State tabs: TerminalTab[] = [{ slot: 0, title: 'Shell 1' }]
+  @State activeSlot: number = 0
+  // Extra console slots reported by the guest init; -1 means the image did
+  // not announce the console-tab contract (single-tab fallback).
+  @State umlTabSlots: number = -1
+  private tabCallbacksRegistered: boolean = false
+  private pendingBySlot: Map<number, Uint8Array[]> = new Map<number, Uint8Array[]>()
+  private flushTimeoutID: number | undefined = undefined
+  private refitTimer: number | undefined = undefined
+  private readonly FLUSH_INTERVAL = 16
   @State ctrlPressed: boolean = false
   @State shiftPressed: boolean = false
   @State fnPressed: boolean = false
@@ -48,7 +63,6 @@ export default struct WebTerminal {
   @Watch('onUserFontsChanged') @StorageProp(appOption.terminalUserFonts) termUserFonts: UserFont[] = []
   webviewController: WebviewController = new webview.WebviewController()
   utf8Decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true })
-  resizeTimeout?: number = undefined
   applicationMode: boolean = false
   immersiveButton: ImmersiveButtonModifier = new ImmersiveButtonModifier()
   immersiveToggle: ImmersiveToggleModifier = new ImmersiveToggleModifier()
@@ -221,8 +235,70 @@ export default struct WebTerminal {
       })
   }
 
+  @Builder
+  buildTabBar() {
+    Row() {
+      Scroll() {
+        Row() {
+          ForEach(this.tabs, (tab: TerminalTab) => {
+            Row() {
+              Text(tab.title)
+                .fontSize(12)
+                .fontColor(tab.slot === this.activeSlot ? '#ffffff' : '#aaaaaa')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 160 })
+                .onClick(() => this.selectTab(tab.slot))
+              if (tab.slot !== 0) {
+                Button('×', { buttonStyle: ButtonStyleMode.TEXTUAL })
+                  .height(20)
+                  .width(20)
+                  .fontSize(14)
+                  .fontColor('#aaaaaa')
+                  .padding(0)
+                  .onClick(() => this.closeTab(tab.slot))
+              }
+            }
+            .height(28)
+            .padding({ left: 8, right: 4 })
+            .borderRadius(4)
+            .margin({ right: 4 })
+            .backgroundColor(tab.slot === this.activeSlot ? '#333333' : '#181818')
+          }, (tab: TerminalTab) => tab.slot.toString())
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+
+      Button('+', { buttonStyle: ButtonStyleMode.TEXTUAL })
+        .height(28)
+        .width(28)
+        .fontSize(16)
+        .fontColor(this.canAddTab() ? '#ffffff' : '#555555')
+        .padding(0)
+        .enabled(this.canAddTab())
+        .onClick(() => this.addTab())
+    }
+    .width('100%')
+    .height(34)
+    .padding({ left: 4, right: 4 })
+    .backgroundColor('#101010')
+  }
+
+  private showTabBar(): boolean {
+    return this.currentEngine() === 'uml' && this.umlTabSlots > 0
+  }
+
+  private canAddTab(): boolean {
+    return this.umlTabSlots > 0 && this.tabs.length - 1 < this.umlTabSlots
+  }
+
   build() {
     Column() {
+      if (this.showTabBar()) {
+        this.buildTabBar()
+      }
       Web({
         src: $rawfile('term/term.html'),
         controller: this.webviewController
@@ -230,7 +306,7 @@ export default struct WebTerminal {
         .javaScriptProxy({
           object: this,
           name: 'native',
-          methodList: ['sendInput', 'resize', 'load',
+          methodList: ['sendInput', 'resize', 'tabInput', 'tabResize', 'onTitle', 'load',
             'getFontSize', 'getFontFamily',
             'getCursorShape', 'getCursorBlink',
             'getLigatures', 'getItalic',
@@ -255,6 +331,11 @@ export default struct WebTerminal {
         })
         .backgroundColor('#000')
         .layoutWeight(1)
+        .onAreaChange((oldArea: Area, newArea: Area) => {
+          if (oldArea.width !== newArea.width || oldArea.height !== newArea.height) {
+            this.scheduleRefit()
+          }
+        })
         .bindContextMenu(this.contextMenu(this.webviewController), ResponseType.RightClick)
       if (this.virtKeyEnabled) {
         if (this.showVirtKey) {
@@ -392,14 +473,138 @@ export default struct WebTerminal {
     }
 
     let buffer = stringToArrayBuffer(data, 'utf-8');
-    napi.sendInput(buffer)
+    if (this.activeSlot === 0) {
+      napi.sendInput(buffer)
+    } else {
+      napi.umlTabInput(this.activeSlot, buffer)
+    }
 
     // Ctrl: 一次性模式，发送后自动重置 | Shift: 状态保持，需要用户手动点击取消
   }
 
+  // JavaScriptProxy entry for xterm.js input. Slot 0 is the boot console or
+  // the QEMU serial console; the extra UML consoles carry their own slot.
+  tabInput(slot: number, data: string): void {
+    const buffer = stringToArrayBuffer(data, 'utf-8')
+    if (slot === 0) {
+      napi.sendInput(buffer)
+    } else {
+      napi.umlTabInput(slot, buffer)
+    }
+  }
+
+  // JavaScriptProxy entry for xterm.js resize. UML consoles use mconsole
+  // winsize; the QEMU serial console keeps the ANSI size sequence.
+  tabResize(slot: number, cols: number, rows: number): void {
+    if (this.currentEngine() === 'uml') {
+      if (slot === 0) {
+        napi.umlResize(rows, cols)
+      } else {
+        napi.umlTabResize(slot, rows, cols)
+      }
+      return
+    }
+    const buffer = stringToArrayBuffer('\x1b' + `[8;${rows};${cols}t`, 'utf-8')
+    napi.sendInput(buffer)
+  }
+
+  // JavaScriptProxy entry for xterm.js OSC title changes.
+  onTitle(slot: number, title: string): void {
+    const text = title.trim().substring(0, 40)
+    if (text.length === 0) {
+      return
+    }
+    this.tabs = this.tabs.map((tab: TerminalTab): TerminalTab => {
+      if (tab.slot !== slot) {
+        return tab
+      }
+      const updated: TerminalTab = { slot: tab.slot, title: text }
+      return updated
+    })
+  }
+
+  private selectTab(slot: number): void {
+    if (!this.tabs.some((tab: TerminalTab) => tab.slot === slot)) {
+      return
+    }
+    this.activeSlot = slot
+    this.webviewController.runJavaScript(`exports.create(${slot}); exports.activate(${slot})`)
+      .catch((err: Error) => {
+        hilog.error(DOMAIN, 'WebTerminal', 'select tab failed: %{public}s', JSON.stringify(err))
+      })
+  }
+
+  private addTab(): void {
+    if (!this.canAddTab()) {
+      return
+    }
+    const slot = napi.umlOpenTab()
+    if (slot <= 0) {
+      this.getUIContext().getPromptAction().showToast({ message: $r('app.string.uml_tab_open_failed') })
+      return
+    }
+    const added: TerminalTab = { slot, title: `Shell ${this.tabs.length + 1}` }
+    this.tabs = this.tabs.concat([added])
+    this.selectTab(slot)
+  }
+
+  private closeTab(slot: number): void {
+    if (slot === 0) {
+      return
+    }
+    napi.umlCloseTab(slot)
+    this.pendingBySlot.delete(slot)
+    this.webviewController.runJavaScript(`exports.dispose(${slot})`)
+      .catch((err: Error) => {
+        hilog.error(DOMAIN, 'WebTerminal', 'dispose tab failed: %{public}s', JSON.stringify(err))
+      })
+    this.tabs = this.tabs.filter((tab: TerminalTab) => tab.slot !== slot)
+    if (this.activeSlot === slot) {
+      this.selectTab(this.tabs[this.tabs.length - 1].slot)
+    }
+  }
+
+  private scheduleRefit(): void {
+    if (this.refitTimer !== undefined) {
+      clearTimeout(this.refitTimer)
+    }
+    this.refitTimer = setTimeout(() => {
+      this.refitTimer = undefined
+      this.webviewController.runJavaScript('exports.refit()')
+        .catch((err: Error) => {
+          hilog.error(DOMAIN, 'WebTerminal', 'refit failed: %{public}s', JSON.stringify(err))
+        })
+    }, 100)
+  }
+
   async load(): Promise<void> {
     this.webviewController.runJavaScript('exports.setFocused(true)')
-    napi.onData((d: ArrayBuffer): void => this.onData(d))
+    // Slot 0 keeps the existing single-console bridge (hvc0 or QEMU serial).
+    napi.onData((d: ArrayBuffer): void => this.onTabData(0, d))
+    if (!this.tabCallbacksRegistered) {
+      napi.onUmlTabData((slot: number, d: ArrayBuffer): void => this.onTabData(slot, d))
+      napi.onUmlTabsReady((slots: number): void => {
+        this.umlTabSlots = slots
+        this.scheduleRefit()
+      })
+      // The marker may have arrived before this page registered its callback.
+      const slots = napi.getUmlTabs()
+      if (slots >= 0) {
+        this.umlTabSlots = slots
+      }
+      this.tabCallbacksRegistered = true
+    }
+    // Tabs opened before the page finished loading have no xterm instance
+    // yet; create them now and show the active one.
+    let syncScript = ''
+    for (const tab of this.tabs) {
+      syncScript += `exports.create(${tab.slot});`
+    }
+    syncScript += `exports.activate(${this.activeSlot})`
+    this.webviewController.runJavaScript(syncScript)
+      .catch((err: Error) => {
+        hilog.error(DOMAIN, 'WebTerminal', 'tab sync failed: %{public}s', JSON.stringify(err))
+      })
     napi.onShutdown((): void => {
       void this.onShutdown()
     })
@@ -409,23 +614,13 @@ export default struct WebTerminal {
         ?? 'Failed to connect to QMP (please restart app)'
       const text = util.TextEncoder.create('utf-8').encodeInto('\r\n' + message + '\r\n')
       const base64 = new util.Base64Helper().encodeToStringSync(text)
-      this.webviewController.runJavaScript(`exports.writeBase64("${base64}", ${this.applicationMode})`)
+      this.webviewController.runJavaScript(`exports.writeBase64(0, "${base64}", ${this.applicationMode})`)
     }
   }
 
+  // Legacy JavaScriptProxy entry; term.js now calls tabResize with its slot.
   async resize(width: number, height: number): Promise<void> {
-    hilog.info(DOMAIN, "WebTerminal", 'on resize: %{public}d, %{public}d', width, height)
-
-    if (this.resizeTimeout !== undefined) {
-      clearTimeout(this.resizeTimeout!!)
-    }
-    // UML 引擎的 hvc0 行列同步走 mconsole winsize（设计文档裁决 5/6）；
-    // QEMU 沿用 ANSI 终端尺寸转义序列
-    if (this.currentEngine() === 'uml') {
-      this.resizeTimeout = setTimeout(() => napi.umlResize(height, width), 100)
-      return
-    }
-    this.resizeTimeout = setTimeout(() => this.sendInput('\x1b' + `[8;${height};${width}t`), 100)
+    this.tabResize(this.activeSlot, width, height)
   }
 
   private currentEngine(): string {
@@ -434,74 +629,70 @@ export default struct WebTerminal {
     return emulators.find((it: Emulator) => it.id === id)?.engine ?? 'qemu'
   }
 
-  // 性能优化：输出缓冲区
-  private pendingChunks: Uint8Array[] = [];
-  private flushTimeoutID: number | undefined = undefined;
-  private readonly FLUSH_INTERVAL = 16; // 60FPS (16.6ms)
-
-  private onData(ab: ArrayBuffer) {
+  private onTabData(slot: number, ab: ArrayBuffer): void {
     try {
-      // 将收到的数据块加入队列
-      this.pendingChunks.push(new Uint8Array(ab));
-
-      // 如果没有正在等待的 Flush 任务，则调度一个
+      let chunks = this.pendingBySlot.get(slot)
+      if (chunks === undefined) {
+        chunks = []
+        this.pendingBySlot.set(slot, chunks)
+      }
+      chunks.push(new Uint8Array(ab))
       if (this.flushTimeoutID === undefined) {
         this.flushTimeoutID = setTimeout(() => {
-          this.flushData();
-        }, this.FLUSH_INTERVAL);
+          this.flushTabData()
+        }, this.FLUSH_INTERVAL)
       }
     } catch (e) {
-      hilog.error(DOMAIN, 'WebTerminal', 'onData failed: %{public}s', JSON.stringify(e));
+      hilog.error(DOMAIN, 'WebTerminal', 'onTabData failed: %{public}s', JSON.stringify(e))
     }
   }
 
-  private flushData() {
-    this.flushTimeoutID = undefined;
+  private flushTabData(): void {
+    this.flushTimeoutID = undefined
+    if (this.pendingBySlot.size === 0) {
+      return
+    }
+    const pending = this.pendingBySlot
+    this.pendingBySlot = new Map<number, Uint8Array[]>()
+    pending.forEach((chunks: Uint8Array[], slot: number) => {
+      this.writeChunks(slot, chunks)
+    })
+  }
 
-    if (this.pendingChunks.length === 0) return;
-
+  private writeChunks(slot: number, chunks: Uint8Array[]): void {
     try {
       // 1. 计算总长度
-      let totalLength = 0;
-      for (const chunk of this.pendingChunks) {
-        totalLength += chunk.length;
+      let totalLength = 0
+      for (const chunk of chunks) {
+        totalLength += chunk.length
       }
 
       // 2. 合并所有 Chunk
-      const merged = new Uint8Array(totalLength);
-      let offset = 0;
-      for (const chunk of this.pendingChunks) {
-        merged.set(chunk, offset);
-        offset += chunk.length;
+      const merged = new Uint8Array(totalLength)
+      let offset = 0
+      for (const chunk of chunks) {
+        merged.set(chunk, offset)
+        offset += chunk.length
       }
 
-      // 清空缓冲区
-      this.pendingChunks = [];
-
-      // 3. 检测清屏信号
-      // 检查合并后的数据是否包含 \x1b[H\x1b[J 的字面量转义序列
+      // 3. 检测清屏信号：合并后的数据以 \x1b[H\x1b[J 的字面量开头
       if (merged.length >= 12 &&
         merged[0] === 0x5C && merged[1] === 0x78 && merged[2] === 0x31 && merged[3] === 0x62 && // \x1b
         merged[4] === 0x5B && merged[5] === 0x48 && // [H
         merged[6] === 0x5C && merged[7] === 0x78 && merged[8] === 0x31 && merged[9] === 0x62 && // \x1b
         merged[10] === 0x5B && merged[11] === 0x4A // [J
       ) {
-        const clearCmd = '\\x1b[3J';
-        const encoder = util.TextEncoder.create('utf-8');
-        const clearBytes = encoder.encodeInto(clearCmd);
-        const clearBase64 = new util.Base64Helper().encodeToStringSync(clearBytes);
-        this.webviewController.runJavaScript(`exports.writeBase64("${clearBase64}", ${this.applicationMode})`);
+        const clearCmd = '\\x1b[3J'
+        const clearBytes = util.TextEncoder.create('utf-8').encodeInto(clearCmd)
+        const clearBase64 = new util.Base64Helper().encodeToStringSync(clearBytes)
+        this.webviewController.runJavaScript(`exports.writeBase64(${slot}, "${clearBase64}", ${this.applicationMode})`)
       }
 
       // 4. 发送合并后的数据
-      const base64Helper = new util.Base64Helper();
-      const base64 = base64Helper.encodeToStringSync(merged);
-      this.webviewController.runJavaScript(`exports.writeBase64("${base64}", ${this.applicationMode})`);
-
+      const base64 = new util.Base64Helper().encodeToStringSync(merged)
+      this.webviewController.runJavaScript(`exports.writeBase64(${slot}, "${base64}", ${this.applicationMode})`)
     } catch (e) {
-      hilog.error(DOMAIN, 'WebTerminal', 'flushData failed: %{public}s', JSON.stringify(e));
-      // 出错时也要清空缓冲区，避免积压
-      this.pendingChunks = [];
+      hilog.error(DOMAIN, 'WebTerminal', 'write tab data failed: %{public}s', JSON.stringify(e))
     }
   }
 

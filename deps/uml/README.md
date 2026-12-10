@@ -93,7 +93,7 @@ bash deps/uml/check-artifacts.sh        # 只验收
 ## 对接方式
 
 - **启动**：`napi_uml.cpp` 用 `dlopen` 打开 `libuml_shell_worker.so`，核对启动合同摘要和内核导入摘要后调用 `UmlWorkerRun(UmlLaunchRequest*)`。内核合同格式 2 另带桥接 ABI 版本与指纹，装配脚本把它们和 worker 导出的 `UML_BRIDGE_ABI` 比对；该身份不在运行期校验，因为内核与两个 worker 同包装配，装配时比对即可发现混用。`deps/uml/abi/uml_worker_abi.h` 是 HiSH 自己的声明，`tests/check_uml_abi_layout.cpp` 在构建机上把它与 uml-ohos 的头文件逐字段比对。
-- **控制台**：终端连 serial unix socket，中继线程接到内核控制台的 socketpair，`hvc0` 为 guest 控制台。行首的 `\x1a` 是 HiSH 的关机命令，在中继侧拦截，不进入 guest。
+- **控制台**：终端连 serial unix socket，中继线程接到内核控制台的 socketpair，`hvc0` 为 guest 控制台。行首的 `\x1a` 是 HiSH 的关机命令，在中继侧拦截，不进入 guest。多标签的额外控制台由宿主在运行时经 mconsole `config conN=fd:R,fd:W` 注册，每个标签一对 socketpair；窗口大小走 `winsize TTY ROWS COLS`。
 - **停止**：关机阶梯依次经内核管理控制台发 `sync`、`poweroff`、`sysrq i`，每级等待 guest 结束；都不生效时断开控制台描述符结束内核。
 - **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/share`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
 - **端口映射**：每条映射在 guest 网卡打开前注册到 SLiRP，最多 16 条，只支持 IPv4。省略地址时宿主默认 `127.0.0.1`、guest 默认 DHCP 租约 `10.0.2.15`；HiSH 为与 QEMU 对齐显式绑定 `0.0.0.0`。宿主端口被占用或低于 1024 时该条映射不生效，网络本身仍会启动。
@@ -108,6 +108,8 @@ bash deps/uml/check-artifacts.sh        # 只验收
 `engine=uml` 的自定义镜像为 raw 磁盘：GPT、唯一 Linux 分区（起始 LBA 2048）、ext4，aarch64 用户空间。内核以 `/dev/ubda1` 为根直接启动，执行镜像内的 `/init`；不经过 initramfs。
 
 `/init` 负责挂载 devtmpfs、proc、sys、`/dev/pts`、HostFS 槽位 0/1，读取 `hish_shared_ro=1`，在 `/dev/hvc0` 输出 `[HiSH] Guest ready`，然后启动登录 shell 或 `exec /sbin/init`。`/tmp` 位于根文件系统，启动时清空；tmpfs 默认上限是内存的一半，512 MiB 内存的 guest 只有约 245 MiB，解压大包会报 `No space left on device`。使用 systemd 的发行版可参考 `guest/init-systemd`；Alpine 种子盘使用 `guest/alpine-init`，Debian 种子盘使用 `guest/debian-init`。
+
+多控制台是可选契约。启动参数带 `hish_tabs=N` 时，`/init` 为 `/dev/tty1`..`/dev/ttyN` 各起一个 supervisor；设备节点由宿主经 mconsole `config conN=fd:...` 动态注册，supervisor 在节点出现后启动登录 shell，节点消失后等待下一次注册。`/init` 在 `[HiSH] Guest ready` 之后输出 `[HiSH] Tabs N`，宿主只有看到这个标记才启用多标签；没有标记的旧镜像和自定义镜像退回单标签。宿主的这个参数和标记是可选能力，旧 `/init` 忽略它。
 
 时区不需要特殊处理：启动参数携带 `TZ=<POSIX 偏移>`，内核把它交给 init 的环境变量，登录 shell 自动继承，任何镜像都显示设备本地时间；启动参数另带 `hish_tz=<IANA 名>` 提示，`/init` 在 `/usr/share/zoneinfo` 能解析该名字时 `export TZ=<IANA 名>` 覆盖（参考两个内置 init 的实现），获得真实缩写和夏令时规则。镜像再内置一个默认时区（glibc 写 `/etc/localtime`，musl 发行版另写 `/etc/TZ`，需要安装 tzdata），启动参数缺席时兜底。
 

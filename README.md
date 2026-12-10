@@ -20,6 +20,7 @@
 - 网络支持，并支持端口转发
 - Alpine Linux根文件系统
 - User mode Linux引擎：内置Alpine / Debian镜像（128 GiB动态磁盘），内核随应用内置，开机即用
+- User mode 引擎多标签页：标签共享同一内核、文件系统和进程表（旧镜像保持单标签）
 - 虚拟按键（Tab/Ctrl/Esc/Shift/Fn/方向键）
 - 共享文件夹（挂载到`/mnt/share`）
 - Docker（Alpine与Debian镜像内可用）

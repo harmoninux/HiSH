@@ -140,6 +140,35 @@ void passes_the_read_only_hint_only_when_requested()
     }
 }
 
+void passes_the_console_tab_count()
+{
+    // The guest init starts one supervisor per extra console when it sees
+    // hish_tabs=N; the host later registers /dev/tty1../dev/ttyN through
+    // mconsole, so no worker ABI change is involved.
+    {
+        auto inputs = minimal_inputs();
+        inputs.tab_slots = 7;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0, "request builds with console tabs");
+        const auto &session = request.get()->session;
+        expect(session.guest_arg_count == 6, "the tab hint is one more guest argument");
+        expect(std::strcmp(session.guest_args[5], "hish_tabs=7") == 0, "guest argument is hish_tabs=7");
+    }
+    {
+        auto inputs = minimal_inputs();
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == 0 && request.get()->session.guest_arg_count == 5,
+            "no tabs by default add no guest argument");
+    }
+    for (const int tabs : {-1, hish::UmlMaxConsoleTabs + 1}) {
+        auto inputs = minimal_inputs();
+        inputs.tab_slots = tabs;
+        UmlLaunchRequest request;
+        expect(request.Build(inputs) == -EINVAL,
+            "tab count " + std::to_string(tabs) + " is refused");
+    }
+}
+
 void carries_the_device_timezone()
 {
     // TZ=<POSIX offset> and hish_tz=<IANA> ride the kernel command line; the
@@ -422,6 +451,7 @@ int main(int argc, char **argv)
     carries_the_session_cpu_count();
     places_the_shared_folders_in_slot_order();
     passes_the_read_only_hint_only_when_requested();
+    passes_the_console_tab_count();
     carries_the_device_timezone();
     validates_timezones_through_the_shared_predicates();
     carries_the_guest_init();

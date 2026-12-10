@@ -23,6 +23,12 @@
 # resolves there it is preferred: the shell then shows the real zone
 # abbreviation and DST rules. Without the hint, or when the zone file is
 # missing, the inherited TZ stays.
+#
+# Console tabs: with hish_tabs=N on the command line, the launcher wants N
+# extra shells. The host configures /dev/tty1../dev/ttyN through the kernel
+# management console; a supervisor starts a login shell when a tty appears and
+# waits for it to disappear before starting another. The marker
+# "[HiSH] Tabs N" tells the host this image implements the contract.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
@@ -31,11 +37,20 @@ export TERM=xterm-256color
 console=/dev/hvc0
 shell_pid=
 request=
+tab_count=0
 
 # Sync, make the root read-only and end the kernel. $1 is the final action.
 finish()
 {
-    if [ -n "$shell_pid" ]; then
+    if [ "$$" = 1 ]; then
+        # The extra console shells and their supervisors are separate
+        # sessions, so end the guest userland as a whole before the kernel
+        # stops. The host check runs this script as an ordinary process and
+        # takes the single login shell below.
+        /bin/busybox kill -TERM -- -1 2>/dev/null
+        sleep 1
+        /bin/busybox kill -KILL -- -1 2>/dev/null
+    elif [ -n "$shell_pid" ]; then
         # The login shell leads its own session; take the whole group.
         /bin/busybox kill -KILL -- "-$shell_pid" 2>/dev/null
     fi
@@ -71,6 +86,26 @@ trap on_poweroff USR2
 trap on_halt USR1
 trap on_reboot TERM
 
+# One supervisor per extra console. The host creates /dev/ttyN through the
+# kernel management console; the supervisor starts a login shell once the
+# device appears and does not respawn it until the host removes the device.
+start_console_tabs()
+{
+    index=1
+    while [ "$index" -le "$tab_count" ]; do
+        /bin/busybox setsid /bin/sh -c '
+            tty=/dev/tty$1
+            while :; do
+                while [ ! -c "$tty" ]; do sleep 0.2; done
+                cd "$HOME" 2>/dev/null
+                /bin/busybox setsid -c /bin/sh -li <"$tty" >"$tty" 2>&1
+                while [ -c "$tty" ]; do sleep 0.2; done
+            done
+        ' hish-tab "$index" >/dev/null 2>&1 &
+        index=$((index + 1))
+    done
+}
+
 # Direct root boot leaves the API filesystems to PID 1. The kernel only creates
 # /dev/hvc0 once devtmpfs is mounted.
 mkdir -p /dev /proc /sys /run
@@ -99,8 +134,14 @@ for parameter in $(cat /proc/cmdline); do
     case "$parameter" in
         hish_shared_ro=1) shared_options="$shared_options,ro" ;;
         hish_tz=*) hish_tz=${parameter#hish_tz=} ;;
+        hish_tabs=*) tab_count=${parameter#hish_tabs=} ;;
     esac
 done
+# The host check and images without the launcher hint leave the count at 0.
+case "$tab_count" in
+    ''|*[!0-9]*) tab_count=0 ;;
+esac
+[ "$tab_count" -le 15 ] || tab_count=15
 # Prefer the device's IANA zone when this image can resolve it; the kernel's
 # TZ=<POSIX offset> keeps holding otherwise (see the header comment).
 if [ -n "$hish_tz" ] && [ -e "/usr/share/zoneinfo/$hish_tz" ]; then
@@ -122,6 +163,12 @@ if [ ! -c "$console" ]; then
     finish poweroff
 fi
 echo '[HiSH] Guest ready' >"$console"
+# The marker tells the host this image implements the console-tab contract.
+# The count is the number of extra consoles the launcher asked for.
+echo "[HiSH] Tabs $tab_count" >"$console"
+if [ "$$" = 1 ] && [ "$tab_count" -gt 0 ]; then
+    start_console_tabs
+fi
 # Match the QEMU engine: drop the kernel log, show the guest uptime and motd
 # before the login shell takes the console.
 printf '\033[2J\033[3J\033[H' >"$console"

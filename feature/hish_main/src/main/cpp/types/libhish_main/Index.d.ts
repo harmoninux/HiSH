@@ -21,6 +21,7 @@ export type NapiUmlOptions = {
   cacheDir: string
   timezone: string
   timezonePosix: string
+  umlTabs: number
 }
 
 export type UmlCapabilities = {
@@ -33,6 +34,13 @@ export const startVM: (options: NapiVmOptions) => boolean;
 export const startUmlVm: (options: NapiUmlOptions) => boolean;
 export const stopUmlVm: () => boolean;
 export const umlResize: (rows: number, cols: number) => number;
+export const umlOpenTab: () => number;
+export const umlCloseTab: (slot: number) => boolean;
+export const umlTabInput: (slot: number, content: ArrayBuffer) => void;
+export const umlTabResize: (slot: number, rows: number, cols: number) => number;
+export const onUmlTabData: (callback: (slot: number, content: ArrayBuffer) => void) => void;
+export const onUmlTabsReady: (callback: (slots: number) => void) => void;
+export const getUmlTabs: () => number;
 export const isUmlAvailable: () => boolean;
 export const getUmlCapabilities: () => UmlCapabilities;
 export const onData: (callback: (ArrayBuffer) => void) => void;

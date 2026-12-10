@@ -94,6 +94,9 @@ function startUmlVm(options: VmOptions): boolean {
     hilog.info(DOMAIN, 'testTag', 'UML engine maps cpu %{public}d to %{public}d', options.cpu, cpu)
   }
   const usershare: boolean = deviceInfo.deviceType === '2in1'
+  // User mode 引擎的额外控制台数量（不含 hvc0）。手机内存和屏幕都更紧张，
+  // 平板/2in1 给 7 个额外槽位，对应最多 8 个标签。
+  const umlTabs: number = deviceInfo.deviceType === 'phone' ? 3 : 7
   // QEMU 的 hostfwd 省略宿主地址时监听 0.0.0.0；UML 的 SLiRP 省略时只监听
   // 127.0.0.1，这里显式写地址以保持两个引擎行为一致。
   const hostForwards = options.portMapping.map(it => `0.0.0.0:${it.host}-${it.guest}`)
@@ -119,7 +122,8 @@ function startUmlVm(options: VmOptions): boolean {
     filesDir: options.filesDir,
     cacheDir: options.cacheDir,
     timezone: timezone.iana,
-    timezonePosix: timezone.posix
+    timezonePosix: timezone.posix,
+    umlTabs
   }) === true
 }
 

@@ -1765,6 +1765,10 @@
       "value": "HiSH now includes the User mode engine, which significantly improves kernel performance. Create a new emulator and select User mode to try it."
     },
     {
+      "name": "uml_tab_open_failed",
+      "value": "Could not open a new terminal tab"
+    },
+    {
       "name": "setting_engine_locked",
       "value": "Fixed after creation"
     },

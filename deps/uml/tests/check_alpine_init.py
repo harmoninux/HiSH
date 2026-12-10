@@ -355,6 +355,21 @@ def mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root):
     return 0
 
 
+def console_tab_marker(init_script, busybox, qemu, alpine_root):
+    """The host enables console tabs only when the init reports the contract.
+    The launcher passes hish_tabs=N; the marker carries the accepted count,
+    clamped to the 15 stdio consoles the kernel registers."""
+    for requested, reported in ((2, b"[HiSH] Tabs 2"), (99, b"[HiSH] Tabs 15")):
+        with Guest(init_script, busybox, qemu, alpine_root,
+                   CMDLINE + f" hish_tabs={requested}") as guest:
+            output, ready = read_until(guest.master, [b"# ", b"$ "], 20)
+            if not ready:
+                return fail(f"console tabs {requested}: guest did not reach the login prompt")
+            if reported not in output:
+                return fail(f"console tabs {requested}: marker {reported.decode()} is missing")
+    return 0
+
+
 def shared_folder_mount_options(init_script, busybox, qemu, alpine_root, readonly):
     """Slot 0 is the shared folder and slot 1 the usershare. The shared folder
     is mounted read-only only when the kernel command line carries
@@ -402,6 +417,7 @@ def main():
                                                     "reboot request")),
         ("exit", lambda: shell_exit_ends_the_session(init_script, busybox, qemu, alpine_root)),
         ("API filesystems", lambda: mounts_the_api_filesystems(init_script, busybox, qemu, alpine_root)),
+        ("console tabs marker", lambda: console_tab_marker(init_script, busybox, qemu, alpine_root)),
         ("writable shared folder", lambda: shared_folder_mount_options(init_script, busybox, qemu, alpine_root,
                                                                        False)),
         ("read-only shared folder", lambda: shared_folder_mount_options(init_script, busybox, qemu, alpine_root,

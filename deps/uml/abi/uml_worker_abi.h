@@ -23,8 +23,9 @@ extern "C" {
 #endif
 
 /* uml-ohos runtime/session/uml_shell.h */
-#define HISH_UML_SHELL_ABI_VERSION 17
-#define HISH_UML_MAX_GUEST_ARGS 48
+#define HISH_UML_SHELL_ABI_VERSION 19
+#define HISH_UML_MAX_GUEST_ARGS 48U
+#define HISH_UML_MAX_GUEST_ARG_BYTES 512U
 #define HISH_UML_MAX_CPUS 16U
 #define HISH_UML_SHARE_SLOTS 2
 #define HISH_UML_MAX_HOST_FORWARDS 16U
@@ -37,6 +38,14 @@ typedef struct hish_uml_diagnostics {
     int virtio_console;
     const char *scratch_disk_path;
 } HishUmlDiagnostics;
+
+/* Identity of the verified image attached to the session. An empty id leaves
+ * ahead-of-time execution disabled; HiSH keeps it empty. */
+typedef struct hish_uml_aot_release {
+    char id[96];
+    uint8_t manifest_sha256[32];
+    uint8_t system_sha256[32];
+} HishUmlAotRelease;
 
 /* One kernel session. Descriptors and strings are borrowed for the whole
  * run. Absent descriptors are -1. */
@@ -56,6 +65,9 @@ typedef struct hish_uml_session_args {
     const char *management_dir;
     int enable_network;
     int enable_vsock;
+    /* Attach the Virtio Sound device when the worker has the audio backend.
+     * HiSH keeps the device, matching the worker's own default. */
+    int enable_audio;
     int scanout_fd;
     int scanout_notify_fd;
     uint32_t scanout_width;
@@ -87,6 +99,7 @@ typedef struct hish_uml_session_args {
      * host, the DHCP lease 10.0.2.15 in the guest. */
     uint32_t host_forward_count;
     char host_forwards[HISH_UML_MAX_HOST_FORWARDS][HISH_UML_MAX_HOST_FORWARD_BYTES];
+    HishUmlAotRelease aot_release;
 } HishUmlSessionArgs;
 
 /* uml-ohos runtime/session/worker_report.hpp: written to report_fd when the
@@ -107,7 +120,7 @@ typedef struct hish_uml_media {
 } HishUmlMedia;
 
 /* uml-ohos runtime/session/worker_launch.hpp */
-#define HISH_UML_LAUNCH_VERSION 1
+#define HISH_UML_LAUNCH_VERSION 3
 #define HISH_UML_WORKER_ENTRY "UmlWorkerRun"
 typedef struct hish_uml_launch_request {
     uint32_t version;
@@ -121,6 +134,11 @@ typedef struct hish_uml_launch_request {
     const char *disk_name;
     HishUmlMedia disk_seed;
     uint64_t disk_size;
+    /* Grow the GPT of an existing single-partition ext4 disk of this size;
+     * the guest grows the mounted filesystem on its next boot. HiSH expands
+     * its seeds before boot, so both stay empty. */
+    uint64_t legacy_disk_size;
+    const char *grow_filesystem_arg;
 } HishUmlLaunchRequest;
 
 /* Blocks on the calling thread until the kernel exits. */

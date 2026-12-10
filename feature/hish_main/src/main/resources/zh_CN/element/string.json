@@ -1761,6 +1761,10 @@
       "value": "HiSH 新增 User mode 引擎，内核性能明显提升。推荐创建新模拟器并选择 User mode 进行体验。"
     },
     {
+      "name": "uml_tab_open_failed",
+      "value": "无法打开新的终端标签"
+    },
+    {
       "name": "setting_engine_locked",
       "value": "创建后不可更改"
     },

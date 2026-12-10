@@ -20,8 +20,10 @@
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <poll.h>
 #include <pthread.h>
 #include <string>
@@ -55,6 +57,220 @@ std::atomic_bool uml_resize_pending{false};
 // it; StartUmlVm replays it once the kernel's mconsole socket appears.
 std::atomic<int> uml_console_rows{0};
 std::atomic<int> uml_console_cols{0};
+
+// Console tabs. hvc0 stays the boot console and tab 0; every other tab is a
+// socketpair whose kernel end is registered as /dev/ttyN through mconsole.
+constexpr int kUmlMaxTabs = hish::UmlMaxConsoleTabs;
+constexpr size_t kUmlTabPendingBytes = 256 * 1024;
+
+struct UmlTab {
+    int slot = 0;
+    int host_fd = -1;   // app end of the socketpair
+    int kernel_fd = -1; // fd handed to the kernel; the app owns and closes it
+    std::atomic_bool stop{false};
+    std::mutex input_mtx;
+    std::unique_ptr<hish::UmlConsoleFilter> filter;
+    std::atomic<int> rows{0};
+    std::atomic<int> cols{0};
+    std::atomic_bool resizing{false};
+    std::thread reader;
+};
+
+struct UmlTabData {
+    int slot = 0;
+    std::vector<unsigned char> bytes;
+};
+
+std::mutex uml_tabs_mtx;
+std::map<int, std::shared_ptr<UmlTab>> uml_tabs;
+std::map<int, std::string> uml_tab_pending;
+std::atomic<int> uml_tabs_granted{0};
+std::atomic_bool uml_tabs_seen{false};
+std::atomic<napi_threadsafe_function> uml_tab_data_cb{nullptr};
+std::atomic<napi_threadsafe_function> uml_tabs_ready_cb{nullptr};
+
+/* The guest init answers the launcher's hish_tabs= hint with
+ * "[HiSH] Tabs N". Only an image that prints the marker can host console
+ * tabs, so an old materialized disk keeps the single-tab UI. The marker may
+ * arrive split across reads. */
+class UmlTabMarkerScanner {
+public:
+    void Feed(const unsigned char *data, size_t size)
+    {
+        if (seen_)
+            return;
+        window_.append(reinterpret_cast<const char *>(data), size);
+        static constexpr char prefix[] = "[HiSH] Tabs ";
+        constexpr size_t prefix_size = sizeof(prefix) - 1;
+        size_t position;
+        while ((position = window_.find(prefix, 0, prefix_size)) != std::string::npos) {
+            const size_t digits = position + prefix_size;
+            size_t end = digits;
+            while (end < window_.size() && window_[end] >= '0' && window_[end] <= '9')
+                end++;
+            if (end == digits) {
+                window_.erase(0, digits);
+                continue;
+            }
+            // A single digit at the end of the read may still gain a second
+            // one; the init writes at most two.
+            if (end == window_.size() && end - digits < 2)
+                return;
+            int slots = 0;
+            for (size_t index = digits; index < end; ++index)
+                slots = slots * 10 + (window_[index] - '0');
+            if (slots > kUmlMaxTabs)
+                slots = kUmlMaxTabs;
+            seen_ = true;
+            window_.clear();
+            uml_tabs_granted = slots;
+            uml_tabs_seen = true;
+            if (const auto callback = uml_tabs_ready_cb.load()) {
+                auto *value = new (std::nothrow) int(slots);
+                if (value != nullptr &&
+                    napi_call_threadsafe_function(callback, value, napi_tsfn_nonblocking) != napi_ok)
+                    delete value;
+            }
+            return;
+        }
+        if (window_.size() > 128)
+            window_.erase(0, window_.size() - 128);
+    }
+
+private:
+    std::string window_;
+    bool seen_ = false;
+};
+
+void call_on_tab_data(napi_env env, napi_value js_callback, void *, void *data)
+{
+    std::unique_ptr<UmlTabData> chunk(static_cast<UmlTabData *>(data));
+    if (!chunk)
+        return;
+    napi_value args[2];
+    napi_create_int32(env, chunk->slot, &args[0]);
+    void *bytes = nullptr;
+    napi_value buffer = nullptr;
+    if (napi_create_arraybuffer(env, chunk->bytes.size(), &bytes, &buffer) == napi_ok && bytes != nullptr)
+        std::memcpy(bytes, chunk->bytes.data(), chunk->bytes.size());
+    else
+        napi_get_undefined(env, &buffer);
+    args[1] = buffer;
+    napi_value global = nullptr;
+    napi_get_global(env, &global);
+    napi_call_function(env, global, js_callback, 2, args, nullptr);
+}
+
+void call_on_tabs_ready(napi_env env, napi_value js_callback, void *, void *data)
+{
+    std::unique_ptr<int> slots(static_cast<int *>(data));
+    napi_value argument = nullptr;
+    napi_create_int32(env, slots ? *slots : 0, &argument);
+    napi_value global = nullptr;
+    napi_get_global(env, &global);
+    napi_call_function(env, global, js_callback, 1, &argument, nullptr);
+}
+
+/* Called on a tab's reader thread. Before ArkTS registers its callback the
+ * bytes wait in a bounded per-slot buffer, so a shell that starts early does
+ * not lose its prompt. */
+void DispatchTabData(int slot, const unsigned char *data, size_t size)
+{
+    const auto callback = uml_tab_data_cb.load();
+    if (callback == nullptr) {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        std::string &pending = uml_tab_pending[slot];
+        pending.append(reinterpret_cast<const char *>(data), size);
+        if (pending.size() > kUmlTabPendingBytes)
+            pending.erase(0, pending.size() - kUmlTabPendingBytes);
+        return;
+    }
+    auto *chunk = new (std::nothrow) UmlTabData;
+    if (chunk == nullptr)
+        return;
+    chunk->slot = slot;
+    try {
+        chunk->bytes.assign(data, data + size);
+    } catch (...) {
+        delete chunk;
+        return;
+    }
+    if (napi_call_threadsafe_function(callback, chunk, napi_tsfn_nonblocking) != napi_ok)
+        delete chunk;
+}
+
+void PumpUmlTab(const std::shared_ptr<UmlTab> &tab)
+{
+    unsigned char buffer[2048];
+    for (;;) {
+        if (tab->stop.load())
+            break;
+        struct pollfd source = {tab->host_fd, POLLIN, 0};
+        const int ready = poll(&source, 1, 200);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (ready == 0)
+            continue;
+        const ssize_t got = read(tab->host_fd, buffer, sizeof(buffer));
+        if (got < 0) {
+            if (errno == EINTR || errno == EAGAIN)
+                continue;
+            break;
+        }
+        if (got == 0)
+            break;
+        DispatchTabData(tab->slot, buffer, static_cast<size_t>(got));
+    }
+}
+
+/* Session teardown: the kernel is gone, so only the descriptors remain. */
+void CloseAllUmlTabs()
+{
+    std::vector<std::shared_ptr<UmlTab>> tabs;
+    {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        for (auto &entry : uml_tabs)
+            tabs.push_back(entry.second);
+        uml_tabs.clear();
+        uml_tab_pending.clear();
+    }
+    for (const auto &tab : tabs) {
+        tab->stop = true;
+        if (tab->host_fd >= 0)
+            shutdown(tab->host_fd, SHUT_RDWR);
+    }
+    for (const auto &tab : tabs) {
+        if (tab->reader.joinable())
+            tab->reader.join();
+        std::lock_guard<std::mutex> lock(tab->input_mtx);
+        if (tab->host_fd >= 0) {
+            close(tab->host_fd);
+            tab->host_fd = -1;
+        }
+        if (tab->kernel_fd >= 0) {
+            close(tab->kernel_fd);
+            tab->kernel_fd = -1;
+        }
+    }
+    uml_tabs_granted = 0;
+    uml_tabs_seen = false;
+}
+
+std::shared_ptr<UmlTab> FindUmlTab(int slot)
+{
+    std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+    const auto entry = uml_tabs.find(slot);
+    return entry == uml_tabs.end() ? nullptr : entry->second;
+}
+
+std::string GetUmlManagementDir()
+{
+    std::lock_guard<std::mutex> lock(uml_state_mtx);
+    return uml_management_dir;
+}
 
 bool load_uml_worker()
 {
@@ -190,7 +406,7 @@ bool write_all(int fd, const unsigned char *data, size_t length)
 
 /* Bridge one terminal client to the kernel console. User input passes the
  * launcher-command filter first. */
-void PumpClient(int client, int kernel_fd, hish::UmlConsoleFilter &filter)
+void PumpClient(int client, int kernel_fd, UmlTabMarkerScanner &scanner, hish::UmlConsoleFilter &filter)
 {
     unsigned char buffer[2048];
     std::vector<unsigned char> passthrough;
@@ -218,6 +434,7 @@ void PumpClient(int client, int kernel_fd, hish::UmlConsoleFilter &filter)
                 continue;
             if (got <= 0)
                 return;
+            scanner.Feed(buffer, static_cast<size_t>(got));
             if (!write_all(client, buffer, static_cast<size_t>(got)))
                 return;
         }
@@ -227,7 +444,7 @@ void PumpClient(int client, int kernel_fd, hish::UmlConsoleFilter &filter)
 /* Accept serial-unix-socket clients and bridge them to the kernel console
  * socketpair end. A client disconnect only ends that client; the kernel keeps
  * running and the next connection takes over. */
-void RelayConsole(int listen_fd, int kernel_fd)
+void RelayConsole(int listen_fd, int kernel_fd, const std::shared_ptr<UmlTabMarkerScanner> &scanner)
 {
     {
         std::lock_guard<std::mutex> lock(uml_state_mtx);
@@ -259,7 +476,7 @@ void RelayConsole(int listen_fd, int kernel_fd)
             break;
         }
         OH_LOG_INFO(LOG_APP, "console client connected: fd=%{public}d", client);
-        PumpClient(client, kernel_fd, filter);
+        PumpClient(client, kernel_fd, *scanner, filter);
         close(client);
         OH_LOG_INFO(LOG_APP, "console client disconnected: fd=%{public}d", client);
     }
@@ -289,6 +506,7 @@ void WatchExitReport(int result_fd)
     }
     close(result_fd);
     uml_running = false;
+    CloseAllUmlTabs();
     if (offset == sizeof(report) && report.version == HISH_UML_REPORT_VERSION) {
         OH_LOG_INFO(LOG_APP, "UML session ended: errno=%{public}d entry=%{public}d shutdown=%{public}d",
             report.error, report.entry, report.shutdown);
@@ -324,11 +542,16 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     const std::string &image_path, const std::string &disk_name, const std::string &seed_name,
     const std::string &shared_folder, bool shared_readonly, bool usershare,
     const std::vector<std::string> &host_forwards, const std::string &files_dir,
-    const std::string &cache_dir, const std::string &timezone, const std::string &timezone_posix)
+    const std::string &cache_dir, const std::string &timezone, const std::string &timezone_posix,
+    int tab_slots)
 {
 #ifdef __aarch64__
     if (cpu < 1 || cpu > static_cast<int>(HISH_UML_MAX_CPUS)) {
         OH_LOG_ERROR(LOG_APP, "invalid UML cpu count: %{public}d", cpu);
+        return false;
+    }
+    if (tab_slots < 0 || tab_slots > hish::UmlMaxConsoleTabs) {
+        OH_LOG_ERROR(LOG_APP, "invalid UML console tab count: %{public}d", tab_slots);
         return false;
     }
     if (init.empty() || init.front() != '/' || init.find_first_of(" \t\n\r\"") != std::string::npos) {
@@ -378,6 +601,12 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
         uml_running = false;
         return false;
     }
+    {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        uml_tab_pending.clear();
+    }
+    uml_tabs_granted = 0;
+    uml_tabs_seen = false;
 
     // The kernel creates <management_dir>/mconsole; drop a stale one.
     auto management_dir = cache_dir + "/uml-management";
@@ -493,6 +722,7 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     hish::UmlLaunchInputs inputs;
     inputs.console_fd = console_pair[0];
     inputs.init = init;
+    inputs.tab_slots = tab_slots;
     inputs.report_fd = result_pair[0];
     inputs.cache_dir = cache_dir;
     inputs.management_dir = management_dir;
@@ -542,9 +772,10 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
     });
     launch.detach();
 
-    std::thread relay([listen_fd, kernel_fd = console_pair[1]]() {
+    auto scanner = std::make_shared<UmlTabMarkerScanner>();
+    std::thread relay([listen_fd, kernel_fd = console_pair[1], scanner]() {
         pthread_setname_np(pthread_self(), "uml-console");
-        RelayConsole(listen_fd, kernel_fd);
+        RelayConsole(listen_fd, kernel_fd, scanner);
     });
     relay.detach();
 
@@ -682,6 +913,219 @@ int UmlResize(int rows, int cols)
 #endif
 }
 
+int UmlOpenTab()
+{
+#ifdef __aarch64__
+    if (!uml_running.load() || !uml_tabs_seen.load())
+        return -1;
+    const int granted = uml_tabs_granted.load();
+    if (granted <= 0)
+        return -1;
+    const std::string management_dir = GetUmlManagementDir();
+    if (management_dir.empty())
+        return -1;
+
+    int slot = 0;
+    {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        for (int candidate = 1; candidate <= granted; ++candidate) {
+            if (uml_tabs.find(candidate) == uml_tabs.end()) {
+                slot = candidate;
+                break;
+            }
+        }
+    }
+    if (slot == 0)
+        return -1;
+
+    int pair[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pair) != 0) {
+        OH_LOG_WARN(LOG_APP, "console tab socketpair failed: errno=%{public}d", errno);
+        return -1;
+    }
+    const std::string configured = "config con" + std::to_string(slot) + "=fd:" +
+        std::to_string(pair[0]) + ",fd:" + std::to_string(pair[0]);
+    std::string reply;
+    const int error = hish::UmlMconsoleRequest(management_dir, configured, &reply);
+    if (error != 0) {
+        OH_LOG_WARN(LOG_APP, "configure console tab %{public}d failed: errno=%{public}d reply=%{public}s",
+            slot, error, reply.c_str());
+        close(pair[0]);
+        close(pair[1]);
+        return -1;
+    }
+
+    auto tab = std::make_shared<UmlTab>();
+    tab->slot = slot;
+    tab->host_fd = pair[1];
+    tab->kernel_fd = pair[0];
+    tab->filter = std::make_unique<hish::UmlConsoleFilter>(
+        [](const std::string &) {
+            std::thread([] { StopUmlVm(); }).detach();
+        },
+        [](const std::string &command) {
+            OH_LOG_WARN(LOG_APP, "console command not supported: %{public}s", command.c_str());
+        });
+    {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        uml_tabs[slot] = tab;
+    }
+    try {
+        tab->reader = std::thread([tab] { PumpUmlTab(tab); });
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+            uml_tabs.erase(slot);
+        }
+        tab->stop = true;
+        close(tab->host_fd);
+        close(tab->kernel_fd);
+        tab->host_fd = tab->kernel_fd = -1;
+        hish::UmlMconsoleRequest(management_dir, "config con" + std::to_string(slot) + "=none", nullptr);
+        return -1;
+    }
+    OH_LOG_INFO(LOG_APP, "console tab opened: slot=%{public}d kernel_fd=%{public}d host_fd=%{public}d",
+        slot, pair[0], pair[1]);
+    return slot;
+#else
+    return -1;
+#endif
+}
+
+bool UmlCloseTab(int slot)
+{
+#ifdef __aarch64__
+    if (slot <= 0 || slot > kUmlMaxTabs)
+        return false;
+    std::shared_ptr<UmlTab> tab;
+    {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        const auto entry = uml_tabs.find(slot);
+        if (entry == uml_tabs.end())
+            return false;
+        tab = entry->second;
+        uml_tabs.erase(entry);
+        uml_tab_pending.erase(slot);
+    }
+    const std::string management_dir = GetUmlManagementDir();
+    // Closing the host end makes the guest tty read EOF; the kernel hangs the
+    // line up and the supervisor waits for the host to remove the device.
+    tab->stop = true;
+    if (tab->host_fd >= 0)
+        shutdown(tab->host_fd, SHUT_RDWR);
+    try {
+        std::thread([tab, management_dir, slot] {
+            if (tab->reader.joinable())
+                tab->reader.join();
+            if (!management_dir.empty()) {
+                const std::string action = "config con" + std::to_string(slot) + "=none";
+                // The line refuses configuration while the guest still holds
+                // the tty open; retry until the hangup releases it.
+                for (int attempt = 0; attempt < 50; ++attempt) {
+                    if (hish::UmlMconsoleRequest(management_dir, action, nullptr, 1000) == 0)
+                        break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            }
+            std::lock_guard<std::mutex> lock(tab->input_mtx);
+            if (tab->host_fd >= 0) {
+                close(tab->host_fd);
+                tab->host_fd = -1;
+            }
+            if (tab->kernel_fd >= 0) {
+                close(tab->kernel_fd);
+                tab->kernel_fd = -1;
+            }
+        }).detach();
+    } catch (...) {
+        OH_LOG_WARN(LOG_APP, "console tab %{public}d cleanup thread failed", slot);
+    }
+    return true;
+#else
+    (void)slot;
+    return false;
+#endif
+}
+
+int UmlTabInput(int slot, const uint8_t *data, size_t length)
+{
+#ifdef __aarch64__
+    if (slot <= 0 || slot > kUmlMaxTabs || data == nullptr || length == 0)
+        return -EINVAL;
+    const auto tab = FindUmlTab(slot);
+    if (!tab)
+        return -ENOENT;
+    std::lock_guard<std::mutex> lock(tab->input_mtx);
+    if (tab->host_fd < 0)
+        return -ENOTCONN;
+    std::vector<unsigned char> passthrough;
+    try {
+        tab->filter->Feed(data, length, passthrough);
+    } catch (...) {
+        return -ENOMEM;
+    }
+    if (!passthrough.empty() && !write_all(tab->host_fd, passthrough.data(), passthrough.size()))
+        return -EIO;
+    return 0;
+#else
+    (void)slot;
+    (void)data;
+    (void)length;
+    return -ENOTSUP;
+#endif
+}
+
+int UmlTabResize(int slot, int rows, int cols)
+{
+#ifdef __aarch64__
+    if (slot <= 0 || slot > kUmlMaxTabs || rows <= 0 || cols <= 0 || rows > 65535 || cols > 65535)
+        return -EINVAL;
+    const auto tab = FindUmlTab(slot);
+    if (!tab)
+        return -ENOTCONN;
+    const std::string management_dir = GetUmlManagementDir();
+    if (management_dir.empty())
+        return -ENOTCONN;
+    tab->rows = rows;
+    tab->cols = cols;
+    if (tab->resizing.exchange(true))
+        return 0;
+    try {
+        std::thread([tab, management_dir, slot] {
+            // The tty does not exist until the guest opens it and the first
+            // size command may race that open, so retry until the latest
+            // size sticks.
+            for (int attempt = 0; attempt < 50; ++attempt) {
+                const int latest_rows = tab->rows.load();
+                const int latest_cols = tab->cols.load();
+                if (latest_rows <= 0 || latest_cols <= 0)
+                    break;
+                const std::string action = "winsize " + std::to_string(slot) + " " +
+                    std::to_string(latest_rows) + " " + std::to_string(latest_cols);
+                std::string reply;
+                if (hish::UmlMconsoleRequest(management_dir, action, &reply, 1000) == 0 &&
+                    reply == "resized") {
+                    if (tab->rows.load() == latest_rows && tab->cols.load() == latest_cols)
+                        break;
+                    continue;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            tab->resizing = false;
+        }).detach();
+    } catch (...) {
+        tab->resizing = false;
+        return -EAGAIN;
+    }
+    return 0;
+#else
+    (void)slot;
+    (void)rows;
+    (void)cols;
+    return -ENOTSUP;
+#endif
+}
+
 // N-API wrappers -----------------------------------------------------------
 
 napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
@@ -708,6 +1152,7 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
     const auto usershare = get_bool_opt(env, args[0], "usershareEnabled", false);
     const auto files_dir = get_string_opt(env, args[0], "filesDir");
     const auto cache_dir = get_string_opt(env, args[0], "cacheDir");
+    const auto tab_slots = get_int_opt(env, args[0], "umlTabs", 0);
     auto timezone = get_string_opt(env, args[0], "timezone");
     auto timezone_posix = get_string_opt(env, args[0], "timezonePosix");
     // An unusable device timezone must not block the launch: drop it and let
@@ -728,7 +1173,7 @@ napi_value UmlStartVmWrap(napi_env env, napi_callback_info info)
     }
     const bool started = StartUmlVm(socket_path, memory, cpu, init, image_path, disk_name, seed_name,
         shared_folder, shared_readonly, usershare, host_forwards, files_dir, cache_dir, timezone,
-        timezone_posix);
+        timezone_posix, tab_slots);
     napi_value result = nullptr;
     napi_get_boolean(env, started, &result);
     return result;
@@ -796,5 +1241,128 @@ napi_value UmlCapabilitiesWrap(napi_env env, napi_callback_info)
     napi_value max_memory = nullptr;
     napi_create_uint32(env, hish::UmlMaxMemoryMiB, &max_memory);
     napi_set_named_property(env, result, "maxMemoryMiB", max_memory);
+    return result;
+}
+
+static bool GetIntArg(napi_env env, napi_value value, int &result)
+{
+    napi_valuetype type = napi_undefined;
+    double number = 0;
+    if (napi_typeof(env, value, &type) != napi_ok || type != napi_number ||
+        napi_get_value_double(env, value, &number) != napi_ok)
+        return false;
+    result = static_cast<int>(number);
+    return true;
+}
+
+napi_value UmlOpenTabWrap(napi_env env, napi_callback_info)
+{
+    napi_value result = nullptr;
+    napi_create_int32(env, UmlOpenTab(), &result);
+    return result;
+}
+
+napi_value UmlCloseTabWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int slot = -1;
+    const bool closed = argc >= 1 && GetIntArg(env, args[0], slot) && UmlCloseTab(slot);
+    napi_value result = nullptr;
+    napi_get_boolean(env, closed, &result);
+    return result;
+}
+
+napi_value UmlTabInputWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int slot = -1;
+    void *data = nullptr;
+    size_t length = 0;
+    if (argc >= 2 && GetIntArg(env, args[0], slot) &&
+        napi_get_arraybuffer_info(env, args[1], &data, &length) == napi_ok)
+        UmlTabInput(slot, static_cast<const uint8_t *>(data), length);
+    return nullptr;
+}
+
+napi_value UmlTabResizeWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    int slot = -1;
+    int rows = -1;
+    int cols = -1;
+    int error = -EINVAL;
+    if (argc >= 3 && GetIntArg(env, args[0], slot) && GetIntArg(env, args[1], rows) &&
+        GetIntArg(env, args[2], cols))
+        error = UmlTabResize(slot, rows, cols);
+    napi_value result = nullptr;
+    napi_create_int32(env, error, &result);
+    return result;
+}
+
+napi_value UmlOnTabDataWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1)
+        return nullptr;
+    napi_value name = nullptr;
+    napi_create_string_utf8(env, "uml_tab_data", NAPI_AUTO_LENGTH, &name);
+    napi_threadsafe_function callback = nullptr;
+    if (napi_create_threadsafe_function(env, args[0], nullptr, name, 0, 1, nullptr, nullptr, nullptr,
+            call_on_tab_data, &callback) != napi_ok)
+        return nullptr;
+    const auto previous = uml_tab_data_cb.exchange(callback);
+    if (previous != nullptr)
+        napi_release_threadsafe_function(previous, napi_tsfn_release);
+    // Deliver output that arrived before ArkTS registered its callback.
+    std::map<int, std::string> pending;
+    {
+        std::lock_guard<std::mutex> lock(uml_tabs_mtx);
+        pending.swap(uml_tab_pending);
+    }
+    for (const auto &entry : pending) {
+        if (!entry.second.empty())
+            DispatchTabData(entry.first, reinterpret_cast<const unsigned char *>(entry.second.data()),
+                entry.second.size());
+    }
+    return nullptr;
+}
+
+napi_value UmlOnTabsReadyWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1)
+        return nullptr;
+    napi_value name = nullptr;
+    napi_create_string_utf8(env, "uml_tabs_ready", NAPI_AUTO_LENGTH, &name);
+    napi_threadsafe_function callback = nullptr;
+    if (napi_create_threadsafe_function(env, args[0], nullptr, name, 0, 1, nullptr, nullptr, nullptr,
+            call_on_tabs_ready, &callback) != napi_ok)
+        return nullptr;
+    const auto previous = uml_tabs_ready_cb.exchange(callback);
+    if (previous != nullptr)
+        napi_release_threadsafe_function(previous, napi_tsfn_release);
+    if (uml_tabs_seen.load()) {
+        auto *value = new (std::nothrow) int(uml_tabs_granted.load());
+        if (value != nullptr &&
+            napi_call_threadsafe_function(callback, value, napi_tsfn_nonblocking) != napi_ok)
+            delete value;
+    }
+    return nullptr;
+}
+
+napi_value UmlTabsWrap(napi_env env, napi_callback_info)
+{
+    napi_value result = nullptr;
+    napi_create_int32(env, uml_tabs_seen.load() ? uml_tabs_granted.load() : -1, &result);
     return result;
 }

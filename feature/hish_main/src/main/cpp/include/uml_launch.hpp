@@ -30,6 +30,11 @@ inline uint64_t UmlMemoryBytes(int memory_mib)
     return static_cast<uint64_t>(memory_mib) << 20;
 }
 
+// The kernel registers 16 stdio consoles; hvc0 is the boot console and the
+// launcher adds /dev/tty1../dev/tty15 at runtime through mconsole. The guest
+// init reads the count from hish_tabs= and clamps it to the same bound.
+inline constexpr int UmlMaxConsoleTabs = 15;
+
 // The device timezone rides the kernel command line: the kernel hands an
 // unrecognized key=value parameter to init's environment, and the login shell
 // inherits it, so the guest shows the device's local time on
@@ -89,6 +94,9 @@ struct UmlLaunchInputs {
     // Guest PID 1. The worker boots the root disk directly and passes this as
     // init= on the kernel command line.
     std::string init = "/init";
+    // Extra console shells the guest init should supervise. The launcher
+    // configures /dev/tty1../dev/ttyN through mconsole after boot.
+    int tab_slots = 0;
     int report_fd = -1;
     std::string cache_dir;
     std::string management_dir;
@@ -157,6 +165,9 @@ public:
         session.hvc_console = 1;
         session.management_dir = management_dir_.c_str();
         session.enable_network = inputs.enable_network ? 1 : 0;
+        // The worker enables the Virtio Sound device by default when its
+        // build has the backend; HiSH has no audio switch and keeps it.
+        session.enable_audio = 1;
         session.scanout_fd = session.scanout_notify_fd = -1;
         session.keyboard_fd = session.mouse_fd = session.touch_fd = -1;
         for (int i = 0; i < HISH_UML_SHARE_SLOTS; ++i) {
@@ -207,6 +218,10 @@ public:
         }
         if (inputs.shared_folder_readonly)
             guest_args_.push_back("hish_shared_ro=1");
+        if (inputs.tab_slots < 0 || inputs.tab_slots > UmlMaxConsoleTabs)
+            return -EINVAL;
+        if (inputs.tab_slots > 0)
+            guest_args_.push_back("hish_tabs=" + std::to_string(inputs.tab_slots));
         guest_arg_ptrs_.reserve(guest_args_.size());
         for (const auto &argument : guest_args_)
             guest_arg_ptrs_.push_back(argument.c_str());

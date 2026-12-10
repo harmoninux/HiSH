@@ -13,14 +13,33 @@ body {
     padding: 0 4px;
 }
 
-#terminal {
+#terminals {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 1;
+}
+
+/* One pane per console slot. Inactive panes stay laid out (visibility, not
+   display) so xterm's DOM renderer keeps measuring them; only the active one
+   paints and receives input. */
+.terminal-pane {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
     width: 100%;
     height: 100%;
-    position: relative;
-    z-index: 1;
-    /* Text above matrix by default */
+    visibility: hidden;
     user-select: text !important;
     -webkit-user-select: text !important;
+}
+
+.terminal-pane.active {
+    visibility: visible;
 }
 
 /* Custom background layer (image + gaussian blur), behind the terminal */

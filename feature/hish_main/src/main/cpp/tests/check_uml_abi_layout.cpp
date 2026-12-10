@@ -41,6 +41,7 @@ void session_layout()
     SAME_OFFSET(Mirror, Upstream, management_dir);
     SAME_OFFSET(Mirror, Upstream, enable_network);
     SAME_OFFSET(Mirror, Upstream, enable_vsock);
+    SAME_OFFSET(Mirror, Upstream, enable_audio);
     SAME_OFFSET(Mirror, Upstream, scanout_fd);
     SAME_OFFSET(Mirror, Upstream, scanout_notify_fd);
     SAME_OFFSET(Mirror, Upstream, scanout_width);
@@ -60,6 +61,8 @@ void session_layout()
     SAME_OFFSET(Mirror, Upstream, guest_args);
     SAME_OFFSET(Mirror, Upstream, host_forward_count);
     SAME_OFFSET(Mirror, Upstream, host_forwards);
+    SAME_OFFSET(Mirror, Upstream, aot_release);
+    static_assert(sizeof(Mirror::aot_release) == sizeof(Upstream::aot_release), "AOT release identity size");
     static_assert(sizeof(Mirror::share_fds) == sizeof(Upstream::share_fds), "share slot count");
     static_assert(sizeof(Mirror::host_forwards) == sizeof(Upstream::host_forwards), "host forward table size");
 }
@@ -88,6 +91,8 @@ void launch_layout()
     SAME_OFFSET(Mirror, Upstream, disk_name);
     SAME_OFFSET(Mirror, Upstream, disk_seed);
     SAME_OFFSET(Mirror, Upstream, disk_size);
+    SAME_OFFSET(Mirror, Upstream, legacy_disk_size);
+    SAME_OFFSET(Mirror, Upstream, grow_filesystem_arg);
     Upstream upstream{};
     expect(upstream.version == HISH_UML_LAUNCH_VERSION, "launch version constant");
     expect(upstream.size == sizeof(Upstream), "the upstream request sizes itself");
@@ -116,6 +121,7 @@ void media_and_report_layout()
         expect(ShellReportVersion == HISH_UML_REPORT_VERSION, "exit report version constant");
     }
     expect(UML_OHOS_MAX_GUEST_ARGS == HISH_UML_MAX_GUEST_ARGS, "guest argument limit");
+    expect(UML_OHOS_MAX_GUEST_ARG_BYTES == HISH_UML_MAX_GUEST_ARG_BYTES, "guest argument size");
     expect(UML_OHOS_MAX_CPUS == HISH_UML_MAX_CPUS, "maximum vCPU count");
     expect(UML_OHOS_SHARE_SLOTS == HISH_UML_SHARE_SLOTS, "share slot count constant");
     expect(UML_OHOS_MAX_HOST_FORWARDS == HISH_UML_MAX_HOST_FORWARDS, "host forward limit");
