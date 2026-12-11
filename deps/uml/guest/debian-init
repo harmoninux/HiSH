@@ -99,7 +99,11 @@ start_console_tabs()
             while :; do
                 while [ ! -c "$tty" ]; do sleep 0.2; done
                 cd "$HOME" 2>/dev/null
-                /usr/bin/setsid -c /bin/bash -li <"$tty" >"$tty" 2>&1
+                # <> opens stdin read-write. tmux gives its server a dup of
+                # stdin and the server writes the screen through that fd, so
+                # a read-only stdin loses all terminal output. A failed open
+                # fails only this command; the supervisor keeps the slot.
+                /usr/bin/setsid -c /bin/bash -li <>"$tty" >"$tty" 2>&1
                 if [ -c "$tty" ]; then
                     # exit/EOF closed the shell, not the tab: ask the host to
                     # close the tab, then wait for the device to disappear.
@@ -183,9 +187,11 @@ cat /etc/motd >"$console" 2>/dev/null
 # A login shell started directly keeps the inherited cwd; enter the root home
 # as a tty login would.
 cd "$HOME" 2>/dev/null || echo '[HiSH] Home unavailable' >&2
-# -c makes hvc0 the controlling terminal of the new session, which the shell
-# needs for job control.
-/usr/bin/setsid -c /bin/bash -li <"$console" >"$console" 2>&1 &
+# <> opens stdin read-write: tmux gives its server a dup of stdin and the
+# server writes the screen through that fd, so a read-only stdin loses all
+# terminal output. -c makes hvc0 the controlling terminal of the new session,
+# which the shell needs for job control.
+/usr/bin/setsid -c /bin/bash -li <>"$console" >"$console" 2>&1 &
 shell_pid=$!
 
 # Ends when the shell exits or a shutdown request arrives. `wait` on the

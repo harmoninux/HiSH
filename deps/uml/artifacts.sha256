@@ -1,6 +1,6 @@
 # uml-ohos commit: 1952c304296fe6e0d6655e8efd388c86c88ee8d6
-cebbdbda14fc0f369b2d75f1e65952a6b1b098ba8baaaf36859e4ae4d08eb1f2  uml-ohos:.build/hish/kernel/vmlinux
+adbbc377554b4d83f446955f08d60a155046a9201c438fbe9d543fe5d97a6f3e  uml-ohos:.build/hish/kernel/vmlinux
 a40a1f3e46d4a632a87b4d7d3e5443031e634c74e4dcd57e2821c79bf0cd93f7  uml-ohos:.build/hish/worker/libuml_shell_worker.so
 34b9e31d6ac3938dd1e73cf83f4459c5fe6ea7ee82b929802000a37be5b7c96b  uml-ohos:.build/hish/worker-jit/libuml_shell_worker.so
-c3e29ab5ead8769e955b7d8190b2eac6d5b62ba3e1ec1b02cb11bd789a350866  uml-ohos:.build/hish/disk/alpine/hish-alpine.extents.gz
-ca7e39a400411641564a69c9ab7c6551c208b836477f94577220c33dcbf68c9c  uml-ohos:.build/hish/disk/debian/hish-debian.extents.gz
+6b8aae25d2d75fb956e9f03e60539d0cfa84931e3fd7dbd91cef146dfe7dfe9c  uml-ohos:.build/hish/disk/alpine/hish-alpine.extents.gz
+d05b3d3a33fdfe4d2db2df243963338bd063bf1ad9ea932159930014f37c96e4  uml-ohos:.build/hish/disk/debian/hish-debian.extents.gz

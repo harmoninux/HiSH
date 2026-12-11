@@ -221,6 +221,10 @@ for option in CGROUP_BPF CGROUP_FREEZER CGROUP_DEVICE OVERLAY_FS KEYS NET_CORE \
     grep -qx "CONFIG_${option}=y" "$work/kernel/.config" ||
         { printf 'kernel lacks Docker prerequisite CONFIG_%s=y\n' "$option" >&2; exit 1; }
 done
+# Userspace VPN tools open /dev/net/tun through this driver; devtmpfs creates
+# the node once the driver is built in.
+grep -qx 'CONFIG_TUN=y' "$work/kernel/.config" ||
+    { printf 'kernel lacks CONFIG_TUN=y\n' >&2; exit 1; }
 
 echo "== build: workers =="
 # One worker per execution engine, both from the same SMP kernel contract:

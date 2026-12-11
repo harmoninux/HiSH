@@ -26,6 +26,19 @@ tarball=${1:-$uml_ws/.build/hish/inputs/$alpine}
 
 [[ -f $tarball ]] || { printf 'missing Alpine minirootfs: %s\n' "$tarball" >&2; exit 1; }
 printf '%s  %s\n' "$(awk '{ print $1 }' "$checksum")" "$tarball" | sha256sum --status -c -
+
+# The login shells must open their tty read-write. tmux gives its server a
+# dup of stdin and the server writes the screen through that fd; a read-only
+# stdin loses the whole tmux screen. A runtime check cannot see this under
+# qemu-user (the emulated exec drops the access mode), so assert the two
+# redirections in the source of both guest inits.
+for guest_init in alpine-init debian-init; do
+    script="$repo/deps/uml/guest/$guest_init"
+    grep -Fq '<>"$console"' "$script" ||
+        { printf '%s does not open the console read-write\n' "$guest_init" >&2; exit 1; }
+    grep -Fq '<>"$tty"' "$script" ||
+        { printf '%s does not open console tab ttys read-write\n' "$guest_init" >&2; exit 1; }
+done
 command -v qemu-aarch64 > /dev/null ||
     { printf 'qemu-aarch64 is required (Debian/Ubuntu: apt install qemu-user)\n' >&2; exit 1; }
 
