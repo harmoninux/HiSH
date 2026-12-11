@@ -1224,6 +1224,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"umlTabResize", nullptr, UmlTabResizeWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onUmlTabData", nullptr, UmlOnTabDataWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onUmlTabsReady", nullptr, UmlOnTabsReadyWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"onUmlTabExit", nullptr, UmlOnTabExitWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getUmlTabs", nullptr, UmlTabsWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"isUmlAvailable", nullptr, UmlAvailableWrap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getUmlCapabilities", nullptr, UmlCapabilitiesWrap, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -88,7 +88,9 @@ trap on_reboot TERM
 
 # One supervisor per extra console. The host creates /dev/ttyN through the
 # kernel management console; the supervisor starts a login shell once the
-# device appears and does not respawn it until the host removes the device.
+# device appears. When that shell exits while the tab is still open, the
+# supervisor posts an exit marker so the host closes the tab, then waits for
+# the host to remove the device before serving a future open of this slot.
 start_console_tabs()
 {
     index=1
@@ -99,7 +101,12 @@ start_console_tabs()
                 while [ ! -c "$tty" ]; do sleep 0.2; done
                 cd "$HOME" 2>/dev/null
                 /bin/busybox setsid -c /bin/sh -li <"$tty" >"$tty" 2>&1
-                while [ -c "$tty" ]; do sleep 0.2; done
+                if [ -c "$tty" ]; then
+                    # exit/EOF closed the shell, not the tab: ask the host to
+                    # close the tab, then wait for the device to disappear.
+                    printf "\033]1959;exit\007" >"$tty" 2>/dev/null
+                    while [ -c "$tty" ]; do sleep 0.05; done
+                fi
             done
         ' hish-tab "$index" >/dev/null 2>&1 &
         index=$((index + 1))

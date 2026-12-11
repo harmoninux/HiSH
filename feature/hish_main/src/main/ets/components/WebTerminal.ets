@@ -7,7 +7,7 @@ import { pasteboard, deviceInfo } from '@kit.BasicServicesKit'
 import appOption, { CursorShape, savePreference, UserFont, UserFontData } from '../model/appOption';
 import { Emulator } from '../model/Emulator';
 import { common } from '@kit.AbilityKit';
-import { SymbolGlyphModifier } from '@kit.ArkUI';
+import { CustomContentDialog, SymbolGlyphModifier } from '@kit.ArkUI';
 import stringToArrayBuffer from '../lib/stringToArrayBuffer';
 import fileToDataUrl from '../lib/fileToDataUrl';
 import { ImmersiveButtonModifier, ImmersiveToggleModifier } from '../lib/immersiveButton';
@@ -23,6 +23,9 @@ const DOMAIN = 0x0000;
 interface TerminalTab {
   slot: number
   title: string
+  // A title entered by the user wins over later OSC title updates from the
+  // shell.
+  customTitle?: boolean
 }
 
 const VKeyMetrics = getVirtualKeyMetrics(deviceInfo.deviceType)
@@ -45,6 +48,18 @@ export default struct WebTerminal {
   private pendingBySlot: Map<number, Uint8Array[]> = new Map<number, Uint8Array[]>()
   private flushTimeoutID: number | undefined = undefined
   private refitTimer: number | undefined = undefined
+  private tabScroller: Scroller = new Scroller()
+  @State renameSlot: number = -1
+  @State renameDraft: string = ''
+  renameDialog: CustomDialogController = new CustomDialogController({
+    builder: CustomContentDialog({
+      primaryTitle: $r('app.string.btn_rename'),
+      contentBuilder: () => {
+        this.buildRenameTabContent()
+      }
+    }),
+    autoCancel: true
+  })
   private readonly FLUSH_INTERVAL = 16
   @State ctrlPressed: boolean = false
   @State shiftPressed: boolean = false
@@ -238,7 +253,7 @@ export default struct WebTerminal {
   @Builder
   buildTabBar() {
     Row() {
-      Scroll() {
+      Scroll(this.tabScroller) {
         Row() {
           ForEach(this.tabs, (tab: TerminalTab) => {
             Row() {
@@ -264,11 +279,18 @@ export default struct WebTerminal {
             .borderRadius(4)
             .margin({ right: 4 })
             .backgroundColor(tab.slot === this.activeSlot ? '#333333' : '#181818')
-          }, (tab: TerminalTab) => tab.slot.toString())
+            // Keep the duration below 500 ms: on a Text the drag gesture wins
+            // once the press reaches 500 ms.
+            .gesture(LongPressGesture({ repeat: false, duration: 400 })
+              .onAction(() => this.openRenameTab(tab)))
+          // The title is part of the key so a rename rebuilds the chip; a
+          // slot-only key keeps the old text when the array item is replaced.
+          }, (tab: TerminalTab) => `${tab.slot}:${tab.title}`)
         }
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .layoutWeight(1)
 
       Button('+', { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -286,8 +308,49 @@ export default struct WebTerminal {
     .backgroundColor('#101010')
   }
 
-  private showTabBar(): boolean {
-    return this.currentEngine() === 'uml' && this.umlTabSlots > 0
+  @Builder
+  buildRenameTabContent() {
+    Column() {
+      TextInput({
+        text: this.renameDraft,
+        placeholder: $r('app.string.tab_name_placeholder')
+      })
+        .onChange((value: string) => {
+          this.renameDraft = value
+        })
+        .onSubmit(() => {
+          this.applyTabRename()
+        })
+      Button($r('app.string.setting_generic_confirm'))
+        .margin({ top: 10 })
+        .width('100%')
+        .enabled(this.renameDraft.trim().length > 0)
+        .onClick(() => this.applyTabRename())
+    }
+  }
+
+  private openRenameTab(tab: TerminalTab): void {
+    this.renameSlot = tab.slot
+    this.renameDraft = tab.title
+    this.renameDialog.open()
+  }
+
+  private applyTabRename(): void {
+    const title = this.renameDraft.trim().substring(0, 40)
+    if (this.renameSlot < 0 || title.length === 0) {
+      return
+    }
+    const slot = this.renameSlot
+    hilog.info(DOMAIN, 'WebTerminal', 'rename tab %{public}d to %{public}s', slot, title)
+    this.tabs = this.tabs.map((tab: TerminalTab): TerminalTab => {
+      if (tab.slot !== slot) {
+        return tab
+      }
+      const renamed: TerminalTab = { slot: tab.slot, title: title, customTitle: true }
+      return renamed
+    })
+    this.renameSlot = -1
+    this.renameDialog.close()
   }
 
   private canAddTab(): boolean {
@@ -296,7 +359,10 @@ export default struct WebTerminal {
 
   build() {
     Column() {
-      if (this.showTabBar()) {
+      // Read umlTabSlots first: the engine check is false while the page is
+      // still initializing, and short-circuit evaluation would skip the state
+      // read, leaving the If branch unsubscribed from later tab updates.
+      if (this.umlTabSlots > 0 && this.currentEngine() === 'uml') {
         this.buildTabBar()
       }
       Web({
@@ -485,7 +551,11 @@ export default struct WebTerminal {
   // JavaScriptProxy entry for xterm.js input. Slot 0 is the boot console or
   // the QEMU serial console; the extra UML consoles carry their own slot.
   tabInput(slot: number, data: string): void {
-    const buffer = stringToArrayBuffer(data, 'utf-8')
+    const modifierResult = applyVirtualKeyModifiers(data, this.ctrlPressed, this.shiftPressed)
+    if (modifierResult.shouldResetCtrl) {
+      this.toggleCtrl()
+    }
+    const buffer = stringToArrayBuffer(modifierResult.data, 'utf-8')
     if (slot === 0) {
       napi.sendInput(buffer)
     } else {
@@ -515,7 +585,7 @@ export default struct WebTerminal {
       return
     }
     this.tabs = this.tabs.map((tab: TerminalTab): TerminalTab => {
-      if (tab.slot !== slot) {
+      if (tab.slot !== slot || tab.customTitle === true) {
         return tab
       }
       const updated: TerminalTab = { slot: tab.slot, title: text }
@@ -546,6 +616,22 @@ export default struct WebTerminal {
     const added: TerminalTab = { slot, title: `Shell ${this.tabs.length + 1}` }
     this.tabs = this.tabs.concat([added])
     this.selectTab(slot)
+    this.scrollTabsToEnd()
+  }
+
+  private scrollTabsToEnd(): void {
+    // New chips are appended at the end; wait for the layout pass so the
+    // scroll range includes the chip before scrolling to it.
+    setTimeout((): void => {
+      this.tabScroller.scrollEdge(Edge.End)
+    }, 50)
+  }
+
+  private onUmlTabExit(slot: number): void {
+    if (slot <= 0 || !this.tabs.some((tab: TerminalTab) => tab.slot === slot)) {
+      return
+    }
+    this.closeTab(slot)
   }
 
   private closeTab(slot: number): void {
@@ -561,6 +647,7 @@ export default struct WebTerminal {
     this.tabs = this.tabs.filter((tab: TerminalTab) => tab.slot !== slot)
     if (this.activeSlot === slot) {
       this.selectTab(this.tabs[this.tabs.length - 1].slot)
+      this.scrollTabsToEnd()
     }
   }
 
@@ -583,6 +670,7 @@ export default struct WebTerminal {
     napi.onData((d: ArrayBuffer): void => this.onTabData(0, d))
     if (!this.tabCallbacksRegistered) {
       napi.onUmlTabData((slot: number, d: ArrayBuffer): void => this.onTabData(slot, d))
+      napi.onUmlTabExit((slot: number): void => this.onUmlTabExit(slot))
       napi.onUmlTabsReady((slots: number): void => {
         this.umlTabSlots = slots
         this.scheduleRefit()

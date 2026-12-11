@@ -965,6 +965,10 @@
       "value": "重命名"
     },
     {
+      "name": "tab_name_placeholder",
+      "value": "输入标签名称"
+    },
+    {
       "name": "btn_details",
       "value": "详情"
     },

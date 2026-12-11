@@ -33,4 +33,5 @@ napi_value UmlTabInputWrap(napi_env env, napi_callback_info info);
 napi_value UmlTabResizeWrap(napi_env env, napi_callback_info info);
 napi_value UmlOnTabDataWrap(napi_env env, napi_callback_info info);
 napi_value UmlOnTabsReadyWrap(napi_env env, napi_callback_info info);
+napi_value UmlOnTabExitWrap(napi_env env, napi_callback_info info);
 napi_value UmlTabsWrap(napi_env env, napi_callback_info info);

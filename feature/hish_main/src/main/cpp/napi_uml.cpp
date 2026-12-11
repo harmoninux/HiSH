@@ -14,6 +14,12 @@
 
 #include <hilog/log.h>
 
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0x3300
+#define LOG_TAG "HiSH"
+
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -62,6 +68,11 @@ std::atomic<int> uml_console_cols{0};
 // socketpair whose kernel end is registered as /dev/ttyN through mconsole.
 constexpr int kUmlMaxTabs = hish::UmlMaxConsoleTabs;
 constexpr size_t kUmlTabPendingBytes = 256 * 1024;
+// The guest supervisor writes this OSC sequence when the tab's login shell
+// exits while the tab is still open. The host closes the tab and consumes the
+// sequence instead of forwarding it to the terminal.
+constexpr char kUmlTabExitMarker[] = "\x1b]1959;exit\x07";
+constexpr size_t kUmlTabExitMarkerSize = sizeof(kUmlTabExitMarker) - 1;
 
 struct UmlTab {
     int slot = 0;
@@ -88,6 +99,7 @@ std::atomic<int> uml_tabs_granted{0};
 std::atomic_bool uml_tabs_seen{false};
 std::atomic<napi_threadsafe_function> uml_tab_data_cb{nullptr};
 std::atomic<napi_threadsafe_function> uml_tabs_ready_cb{nullptr};
+std::atomic<napi_threadsafe_function> uml_tab_exit_cb{nullptr};
 
 /* The guest init answers the launcher's hish_tabs= hint with
  * "[HiSH] Tabs N". Only an image that prints the marker can host console
@@ -125,6 +137,7 @@ public:
             window_.clear();
             uml_tabs_granted = slots;
             uml_tabs_seen = true;
+            OH_LOG_INFO(LOG_APP, "console tabs marker: slots=%{public}d", slots);
             if (const auto callback = uml_tabs_ready_cb.load()) {
                 auto *value = new (std::nothrow) int(slots);
                 if (value != nullptr &&
@@ -135,6 +148,45 @@ public:
         }
         if (window_.size() > 128)
             window_.erase(0, window_.size() - 128);
+    }
+
+private:
+    std::string window_;
+    bool seen_ = false;
+};
+
+/* Consumes the supervisor's exit marker from a tab's output. The marker may
+ * arrive split across reads; a suffix that could still grow into it is held
+ * back until the next read, everything else is forwarded immediately. */
+class UmlTabExitScanner {
+public:
+    bool Feed(const unsigned char *data, size_t size, std::vector<unsigned char> &out)
+    {
+        if (seen_) {
+            out.insert(out.end(), data, data + size);
+            return false;
+        }
+        window_.append(reinterpret_cast<const char *>(data), size);
+        const size_t position = window_.find(kUmlTabExitMarker, 0, kUmlTabExitMarkerSize);
+        if (position != std::string::npos) {
+            out.insert(out.end(), window_.begin(), window_.begin() + position);
+            const size_t after = position + kUmlTabExitMarkerSize;
+            out.insert(out.end(), window_.begin() + after, window_.end());
+            window_.clear();
+            seen_ = true;
+            return true;
+        }
+        size_t keep = 0;
+        const size_t longest = std::min(window_.size(), kUmlTabExitMarkerSize - 1);
+        for (size_t length = longest; length > 0; --length) {
+            if (std::memcmp(window_.data() + window_.size() - length, kUmlTabExitMarker, length) == 0) {
+                keep = length;
+                break;
+            }
+        }
+        out.insert(out.end(), window_.begin(), window_.end() - keep);
+        window_.erase(0, window_.size() - keep);
+        return false;
     }
 
 private:
@@ -171,6 +223,31 @@ void call_on_tabs_ready(napi_env env, napi_value js_callback, void *, void *data
     napi_call_function(env, global, js_callback, 1, &argument, nullptr);
 }
 
+void call_on_tab_exit(napi_env env, napi_value js_callback, void *, void *data)
+{
+    std::unique_ptr<int> slot(static_cast<int *>(data));
+    napi_value argument = nullptr;
+    napi_create_int32(env, slot ? *slot : 0, &argument);
+    napi_value global = nullptr;
+    napi_get_global(env, &global);
+    napi_call_function(env, global, js_callback, 1, &argument, nullptr);
+}
+
+/* ArkTS closes the tab through the usual path. The page registers this
+ * callback before it can create a tab, so a missing callback means the
+ * session is already going away and the slot can be dropped. */
+void NotifyUmlTabExit(int slot)
+{
+    const auto callback = uml_tab_exit_cb.load();
+    if (callback == nullptr)
+        return;
+    auto *value = new (std::nothrow) int(slot);
+    if (value == nullptr)
+        return;
+    if (napi_call_threadsafe_function(callback, value, napi_tsfn_nonblocking) != napi_ok)
+        delete value;
+}
+
 /* Called on a tab's reader thread. Before ArkTS registers its callback the
  * bytes wait in a bounded per-slot buffer, so a shell that starts early does
  * not lose its prompt. */
@@ -202,6 +279,7 @@ void DispatchTabData(int slot, const unsigned char *data, size_t size)
 void PumpUmlTab(const std::shared_ptr<UmlTab> &tab)
 {
     unsigned char buffer[2048];
+    UmlTabExitScanner exit_scanner;
     for (;;) {
         if (tab->stop.load())
             break;
@@ -222,7 +300,14 @@ void PumpUmlTab(const std::shared_ptr<UmlTab> &tab)
         }
         if (got == 0)
             break;
-        DispatchTabData(tab->slot, buffer, static_cast<size_t>(got));
+        std::vector<unsigned char> passthrough;
+        const bool exited = exit_scanner.Feed(buffer, static_cast<size_t>(got), passthrough);
+        if (!passthrough.empty())
+            DispatchTabData(tab->slot, passthrough.data(), passthrough.size());
+        if (exited) {
+            OH_LOG_INFO(LOG_APP, "console tab exit: slot=%{public}d", tab->slot);
+            NotifyUmlTabExit(tab->slot);
+        }
     }
 }
 
@@ -818,9 +903,9 @@ bool StartUmlVm(const std::string &serial_unix_socket, int memory, int cpu, cons
 
     OH_LOG_INFO(LOG_APP,
         "startUmlVm: memory=%{public}dMiB init=%{public}s seed=%{public}s shared=%{public}s ro=%{public}d "
-        "usershare=%{public}d forwards=%{public}zu",
+        "usershare=%{public}d forwards=%{public}zu tabs=%{public}d",
         memory, init.c_str(), seed_name.c_str(), shared_folder.c_str(), shared_readonly ? 1 : 0,
-        usershare ? 1 : 0, host_forwards.size());
+        usershare ? 1 : 0, host_forwards.size(), tab_slots);
     return true;
 #else
     (void)serial_unix_socket;
@@ -1357,6 +1442,25 @@ napi_value UmlOnTabsReadyWrap(napi_env env, napi_callback_info info)
             napi_call_threadsafe_function(callback, value, napi_tsfn_nonblocking) != napi_ok)
             delete value;
     }
+    return nullptr;
+}
+
+napi_value UmlOnTabExitWrap(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1)
+        return nullptr;
+    napi_value name = nullptr;
+    napi_create_string_utf8(env, "uml_tab_exit", NAPI_AUTO_LENGTH, &name);
+    napi_threadsafe_function callback = nullptr;
+    if (napi_create_threadsafe_function(env, args[0], nullptr, name, 0, 1, nullptr, nullptr, nullptr,
+            call_on_tab_exit, &callback) != napi_ok)
+        return nullptr;
+    const auto previous = uml_tab_exit_cb.exchange(callback);
+    if (previous != nullptr)
+        napi_release_threadsafe_function(previous, napi_tsfn_release);
     return nullptr;
 }
 

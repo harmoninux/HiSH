@@ -40,6 +40,7 @@ export const umlTabInput: (slot: number, content: ArrayBuffer) => void;
 export const umlTabResize: (slot: number, rows: number, cols: number) => number;
 export const onUmlTabData: (callback: (slot: number, content: ArrayBuffer) => void) => void;
 export const onUmlTabsReady: (callback: (slots: number) => void) => void;
+export const onUmlTabExit: (callback: (slot: number) => void) => void;
 export const getUmlTabs: () => number;
 export const isUmlAvailable: () => boolean;
 export const getUmlCapabilities: () => UmlCapabilities;
