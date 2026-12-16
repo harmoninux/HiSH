@@ -27,18 +27,24 @@
 #
 # Locations (all derived; the script can run from any directory):
 #   <UML_OHOS_WS>/.build/upstream/kernarium           Kernarium at kernel/mainline-6.18/kernarium.rev
-#   <UML_OHOS_WS>/.build/kernel/mainline-6.18/linux   Linux 6.18 replay with the OHOS overlay
+#   <UML_OHOS_WS>/.build/kernel/mainline-6.18/<rev>/linux
+#                                                     Linux 6.18 replay with the OHOS overlay;
+#                                                     uml-ohos keys the replay and its Git cache
+#                                                     by the Kernarium revision
 #   <UML_OHOS_WS>/.build/hish/inputs/                 rootfs tarballs (arm64)
 #   <UML_OHOS_WS>/.build/hish/kernarium/, network/    runtime snapshot and libslirp+glib prefix
-#                                                     (prerequisites: built once, reused)
+#                                                     (prerequisites: built once, reused while
+#                                                     the ports patch set and the Kernarium
+#                                                     revision stay the same)
 #   <UML_OHOS_WS>/.build/hish/kernel/                 vmlinux, vmlinux.contract      (outputs)
 #   <UML_OHOS_WS>/.build/hish/worker/                 gadget worker                  (output)
 #   <UML_OHOS_WS>/.build/hish/worker-jit/             AArch64 JIT worker             (output)
 #   <UML_OHOS_WS>/.build/hish/disk/                   seed image and extent container (outputs)
 #
 # The Linux source replay of uml-ohos fetches the kernel history itself. On a
-# build machine where that is slow, pre-seed <UML_OHOS_WS>/.build/kernel/mainline-6.18/cache
-# from a linux-stable mirror; the replay below then runs with --no-fetch.
+# build machine where that is slow, pre-seed
+# <UML_OHOS_WS>/.build/kernel/mainline-6.18/<rev>/cache from a linux-stable
+# mirror; the replay below then runs with --no-fetch.
 set -euo pipefail
 
 uml_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -93,7 +99,9 @@ kernarium_url=${KERNARIUM_URL:-https://github.com/imxieyi/Kernarium}
 
 kernarium="$uml_ws/.build/upstream/kernarium"
 kernarium_rev=$(<"$uml_ws/kernel/mainline-6.18/kernarium.rev")
-linux="$uml_ws/.build/kernel/mainline-6.18/linux"
+# uml-ohos keys the Linux replay and its Git cache by the Kernarium revision,
+# so a pin change never reuses the previous replay.
+linux="$uml_ws/.build/kernel/mainline-6.18/$kernarium_rev/linux"
 work="$uml_ws/.build/hish"
 inputs="$work/inputs"
 
@@ -156,12 +164,13 @@ echo "== build: Linux 6.18 replay and OHOS overlay =="
 # applied on top and its tree is compared with the series record.
 series="$uml_ws/kernel/mainline-6.18/ohos-patches"
 series_tree=$(awk '$1 == "tree" { print $2 }' "$series/series.tsv")
-# A different Kernarium revision carries a different managed replay branch.
-# Kernarium's prepare refuses that stale branch and replaces it only with
-# --recreate, which the uml-ohos wrapper does not forward; start from an empty
-# replay so prepare recreates it at the pinned revision. Compare the branch
-# tree with the pinned metadata instead of keeping a HiSH-side revision stamp,
-# which would go stale when the workspace predates this check.
+# The replay directory is keyed by the Kernarium revision, so a pin change
+# starts from an empty directory. A replay that is already at this revision can
+# still carry a stale managed branch when uml-ohos changed the replay tooling
+# without changing the pin. Kernarium's prepare refuses that stale branch and
+# replaces it only with --recreate, which the uml-ohos wrapper does not
+# forward; start from an empty replay so prepare recreates it. Compare the
+# branch tree with the pinned metadata instead of keeping a HiSH-side stamp.
 metadata="$kernarium/kernel/mainline-6.18/patches/metadata.env"
 managed_branch=$(sed -n "s/^UML_KERNEL_SERIES='\(.*\)'$/\1/p" "$metadata" |
     tr ' ' '\n' | awk -F: '$1 == "kernel/mainline-6.18/patches/series" { print $2 }')
@@ -171,7 +180,7 @@ managed_tree=$(sed -n "s/^UML_KERNEL_FINAL_TREE='\(.*\)'$/\1/p" "$metadata")
 if [[ -d $linux/.git ]]; then
     [[ -z $(git -C "$linux" status --porcelain) ]] || { printf 'Linux replay is dirty: %s\n' "$linux" >&2; exit 1; }
     if [[ $(git -C "$linux" rev-parse --verify --quiet "refs/heads/$managed_branch^{tree}") != "$managed_tree" ]]; then
-        echo "== build: Kernarium revision changed, recreating the Linux replay =="
+        echo "== build: the Linux replay does not match the Kernarium metadata, recreating it =="
         rm -rf -- "$linux"
     fi
 fi
@@ -198,7 +207,11 @@ if [[ ! -d $work/kernarium || $(cat "$work/kernarium/.hish-ports.sha256" 2> /dev
 fi
 
 echo "== build: network dependencies (libslirp, glib) =="
-if [[ ! -d $work/network/prefix ]]; then
+# uml-ohos records the Kernarium revision in the prefix; a prefix from another
+# revision was built from different libslirp and GLib sources. The build
+# script requires a directory that does not exist yet.
+if [[ ! -d $work/network/prefix || $(cat "$work/network/prefix/kernarium.rev" 2> /dev/null || true) != "$kernarium_rev" ]]; then
+    rm -rf -- "$work/network"
     bash runtime/kernarium/build-network-deps.sh "$kernarium" "$OHOS_NDK" "$work/network"
 fi
 

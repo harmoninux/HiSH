@@ -65,7 +65,7 @@ export BUSYBOX_URL=https://mirrors.aliyun.com/debian/pool/main/b/busybox/busybox
 
 上面的地址只影响构建机下载。Alpine 种子盘内的 `/etc/apk/repositories` 固定指向阿里云镜像的 main 和 community，分支由固定的 tarball 名推导（`alpine-minirootfs-3.24.4-aarch64.tar.gz` → `v3.24`）。OpenRC 与 tzdata 的 6 个固定版本包从 `ALPINE_PACKAGES_URL` 下载并按 `guest/guest-packages.sha256` 校验。Debian 种子盘的 apt 源固定指向阿里云 `debian` 和 `debian-security`；rootfs 和 busybox 分别按 `guest/debian-arm64.sha256` 与固定 SHA-256 校验。
 
-Linux 源码重放由 uml-ohos 的 `prepare-source.sh` 完成，首次会拉取内核历史。可以从 linux-stable 镜像预置 `<UML_OHOS_WS>/.build/kernel/mainline-6.18/cache`，之后重放走 `--no-fetch`。
+Linux 源码重放由 uml-ohos 的 `prepare-source.sh` 完成，首次会拉取内核历史。uml-ohos 按 `kernarium.rev` 把重放树和 Git 缓存分目录存放（`.build/kernel/mainline-6.18/<rev>/`），换 pin 不会复用旧重放。可以从 linux-stable 镜像预置 `<UML_OHOS_WS>/.build/kernel/mainline-6.18/<rev>/cache`，之后重放走 `--no-fetch`。
 
 ## 构建
 
@@ -77,7 +77,7 @@ bash deps/uml/build.sh --no-hap         # 跳过 HAP 构建
 bash deps/uml/check-artifacts.sh        # 只验收
 ```
 
-`build.sh` 每个阶段打印名称，任一阶段失败即停止。前置项（Kernarium、运行时快照、网络依赖、下载输入）只生成一次并复用；运行时快照按 uml-ohos 的移植补丁集指纹失效，Linux 重放树按 Kernarium 元数据里的管理分支树失效。`kernarium.rev` 变化后，旧的管理分支无法通过 Kernarium 的校验，而它只有 `--recreate` 能替换该分支、uml-ohos 的包装脚本又不转发这个开关，所以 `build.sh` 会删除重放树并从固定版本重建。`--clean` 只删除产物：`<UML_OHOS_WS>/.build/hish/` 下的 `kernel/`、`worker/`、`worker-jit/`、`disk/`。
+`build.sh` 每个阶段打印名称，任一阶段失败即停止。前置项（Kernarium、运行时快照、网络依赖、下载输入）只生成一次并复用，并各自带失效判据：运行时快照按 uml-ohos 的移植补丁集指纹失效；网络依赖前缀按 uml-ohos 写入其中的 `kernarium.rev` 失效；Linux 重放树按 `kernarium.rev` 分目录，同目录下再按 Kernarium 元数据里的管理分支树校验，树不一致时删除重放树重建。`--clean` 只删除产物：`<UML_OHOS_WS>/.build/hish/` 下的 `kernel/`、`worker/`、`worker-jit/`、`disk/`。
 
 验收通过的判据：
 
@@ -92,7 +92,7 @@ bash deps/uml/check-artifacts.sh        # 只验收
 
 ## 对接方式
 
-- **启动**：`napi_uml.cpp` 用 `dlopen` 打开 `libuml_shell_worker.so`，核对启动合同摘要和内核导入摘要后调用 `UmlWorkerRun(UmlLaunchRequest*)`。内核合同格式 2 另带桥接 ABI 版本与指纹，装配脚本把它们和 worker 导出的 `UML_BRIDGE_ABI` 比对；该身份不在运行期校验，因为内核与两个 worker 同包装配，装配时比对即可发现混用。`deps/uml/abi/uml_worker_abi.h` 是 HiSH 自己的声明，`tests/check_uml_abi_layout.cpp` 在构建机上把它与 uml-ohos 的头文件逐字段比对。
+- **启动**：`napi_uml.cpp` 用 `dlopen` 打开 `libuml_shell_worker.so`，核对启动合同摘要和内核导入摘要后调用 `UmlWorkerRun(UmlLaunchRequest*)`。内核合同格式 2 另带桥接 ABI 版本与指纹，装配脚本把它们和 worker 导出的 `UML_BRIDGE_ABI` 比对；该身份不在运行期校验，因为内核与两个 worker 同包装配，装配时比对即可发现混用。`deps/uml/abi/uml_worker_abi.h` 是 HiSH 自己的声明，`feature/hish_main/src/main/cpp/tests/check_uml_abi_layout.cpp` 在构建机上把它与 uml-ohos 的头文件逐字段比对。
 - **控制台**：终端连 serial unix socket，中继线程接到内核控制台的 socketpair，`hvc0` 为 guest 控制台。行首的 `\x1a` 是 HiSH 的关机命令，在中继侧拦截，不进入 guest。多标签的额外控制台由宿主在运行时经 mconsole `config conN=fd:R,fd:W` 注册，每个标签一对 socketpair；窗口大小走 `winsize TTY ROWS COLS`。
 - **停止**：关机阶梯依次经内核管理控制台发 `sync`、`poweroff`、`sysrq i`，每级等待 guest 结束；都不生效时断开控制台描述符结束内核。
 - **共享文件夹**：HostFS 槽位 0 挂到 `/mnt/share`，槽位 1（2in1 的用户共享目录）挂到 `/mnt/usershare`。只读通过内核启动参数 `hish_shared_ro=1` 告诉 guest，由 guest 以 `ro` 挂载。
