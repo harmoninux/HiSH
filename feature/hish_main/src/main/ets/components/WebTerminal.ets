@@ -305,7 +305,7 @@ export default struct WebTerminal {
     .width('100%')
     .height(34)
     .padding({ left: 4, right: 4 })
-    .backgroundColor('#101010')
+    .backgroundColor('#000000')
   }
 
   @Builder
