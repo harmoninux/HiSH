@@ -45,6 +45,8 @@ export default struct WebTerminal {
   // not announce the console-tab contract (single-tab fallback).
   @State umlTabSlots: number = -1
   private tabCallbacksRegistered: boolean = false
+  // PC and Pad get the sheet-style tab bar; the phone keeps the compact one.
+  private readonly wideTabBar: boolean = deviceInfo.deviceType !== 'phone'
   private pendingBySlot: Map<number, Uint8Array[]> = new Map<number, Uint8Array[]>()
   private flushTimeoutID: number | undefined = undefined
   private refitTimer: number | undefined = undefined
@@ -252,6 +254,92 @@ export default struct WebTerminal {
 
   @Builder
   buildTabBar() {
+    if (this.wideTabBar) {
+      this.buildSheetTabBar()
+    } else {
+      this.buildCompactTabBar()
+    }
+  }
+
+  /* PC and Pad: sheet-style tabs after harmonix — a dark bar of wide tabs
+     with only the top corners rounded, and the active tab takes the terminal
+     background color so it reads as opening into the content below. Slot 0
+     has no close glyph: it is the main console and cannot be closed. */
+  @Builder
+  buildSheetTabBar() {
+    Row() {
+      Scroll(this.tabScroller) {
+        Row({ space: 6 }) {
+          ForEach(this.tabs, (tab: TerminalTab) => {
+            Row({ space: 6 }) {
+              Text(tab.title)
+                .fontSize(14)
+                .fontColor(Color.White)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Clip })
+                .constraintSize({ maxWidth: 150 })
+                .flexShrink(1)
+              if (tab.slot !== 0) {
+                Image($r('app.media.ic_public_cancel_filled'))
+                  .width(20)
+                  .height(20)
+                  .padding(2)
+                  .borderRadius(4)
+                  .hoverEffect(HoverEffect.Highlight)
+                  .onClick(() => this.closeTab(tab.slot))
+              }
+            }
+            .justifyContent(FlexAlign.SpaceBetween)
+            .width(180)
+            .height('100%')
+            .flexShrink(1)
+            .padding({ left: 12, right: 8 })
+            .borderRadius({
+              topLeft: $r('sys.float.ohos_id_corner_radius_default_s'),
+              topRight: $r('sys.float.ohos_id_corner_radius_default_s')
+            })
+            .backgroundColor(tab.slot === this.activeSlot ? this.termBgColor : '#333333')
+            .onClick(() => this.selectTab(tab.slot))
+            // Keep the duration below 500 ms: on a Text the drag gesture wins
+            // once the press reaches 500 ms.
+            .gesture(LongPressGesture({ repeat: false, duration: 400 })
+              .onAction(() => this.openRenameTab(tab)))
+          // The title is part of the key so a rename rebuilds the chip; a
+          // slot-only key keeps the old text when the array item is replaced.
+          }, (tab: TerminalTab) => `${tab.slot}:${tab.title}`)
+        }
+        .height('100%')
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Start)
+      .height('100%')
+      .layoutWeight(1)
+
+      Row() {
+        Image($r('app.media.ic_public_add_filled'))
+          .width(20)
+          .height(20)
+      }
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .width(28)
+      .height(28)
+      .borderRadius(4)
+      .hoverEffect(HoverEffect.Highlight)
+      .margin({ left: 6 })
+      .enabled(this.canAddTab())
+      .opacity(this.canAddTab() ? 1 : 0.4)
+      .onClick(() => this.addTab())
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 6, right: 6, top: 6 })
+    .backgroundColor('#333333')
+  }
+
+  @Builder
+  buildCompactTabBar() {
     Row() {
       Scroll(this.tabScroller) {
         Row() {
