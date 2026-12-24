@@ -36,6 +36,10 @@ const VKeyWidth = VKeyMetrics.width;
 const VKeyFontSize = VKeyMetrics.fontSize;
 const VKeyRadius = VKeyMetrics.radius;
 
+@Builder
+function EmptyBuilder() {
+}
+
 @Component
 export default struct WebTerminal {
   @Require virtKeyEnabled: boolean = true
@@ -47,6 +51,11 @@ export default struct WebTerminal {
   private tabCallbacksRegistered: boolean = false
   // PC and Pad get the sheet-style tab bar; the phone keeps the compact one.
   private readonly wideTabBar: boolean = deviceInfo.deviceType !== 'phone'
+  // 2in1: the sheets move into the window title row (titleBarLeading holds
+  // the app icon and name for the no-tabs fallback).
+  mergeTitleBar: boolean = false
+  @BuilderParam titleBarLeading: () => void = EmptyBuilder
+  @BuilderParam titleBarTrailing: () => void = EmptyBuilder
   private pendingBySlot: Map<number, Uint8Array[]> = new Map<number, Uint8Array[]>()
   private flushTimeoutID: number | undefined = undefined
   private refitTimer: number | undefined = undefined
@@ -71,7 +80,6 @@ export default struct WebTerminal {
   @Watch('onCursorShapeChanged') @StorageProp(appOption.terminalCursorShape) cursorShape: CursorShape | null = null
   @Watch('onCursorBlinkChanged') @StorageProp(appOption.terminalCursorBlink) cursorBlink: boolean | null = null
   @Watch('saveShowVirtKey') @StorageProp(appOption.showVirtKey) showVirtKey: boolean = true
-  @StorageProp(appOption.vncEnabled) vncEnabled: boolean = false
   @Watch('onLigaturesChanged') @StorageProp(appOption.terminalLigatures) termLigatures: boolean = false
   @Watch('onItalicChanged') @StorageProp(appOption.terminalItalic) termItalic: boolean = true
   @Watch('onBgColorChanged') @StorageProp(appOption.terminalBackgroundColor) termBgColor: string = '#000000'
@@ -207,20 +215,6 @@ export default struct WebTerminal {
   }
 
   private settingsButtonOptions(): MenuElement[] {
-    const vncOptions: MenuElement[] = this.vncEnabled ? [{
-      value: $r('app.string.vnc_console_title'),
-      symbolIcon: new SymbolGlyphModifier($r('sys.symbol.display')).fontSize($r('sys.float.Title_S')),
-      action: () => {
-        const vncEnabled = AppStorage.get<boolean>(appOption.vncEnabled)!!
-        if (vncEnabled) {
-          this.getUIContext().getRouter().pushUrl({
-            url: 'pages/VncPage'
-          });
-        } else {
-          this.getUIContext().getPromptAction().showToast({ message: $r('app.string.vnc_service_not_started') });
-        }
-      }
-    }] : []
     const regularOptions: MenuElement[] = [{
       value: $r('app.string.menu_emulator_management'),
       symbolIcon: new SymbolGlyphModifier($r('sys.symbol.more')).fontSize($r('sys.float.Title_S')),
@@ -234,7 +228,7 @@ export default struct WebTerminal {
       symbolIcon: new SymbolGlyphModifier($r('sys.symbol.gearshape')).fontSize($r('sys.float.Title_S')),
       action: () => this.getUIContext().getRouter().pushUrl({ url: 'pages/SettingsPage' })
     }]
-    return [...vncOptions, ...regularOptions];
+    return regularOptions;
   }
 
   @Builder
@@ -261,6 +255,79 @@ export default struct WebTerminal {
     }
   }
 
+  private tabsActive(): boolean {
+    return this.umlTabSlots > 0 && this.currentEngine() === 'uml'
+  }
+
+  /* The sheet strip itself: wide top-rounded tabs plus the add button.
+     Shared by the standalone bar (Pad) and the merged title row (2in1). */
+  @Builder
+  buildTabSheets() {
+    Scroll(this.tabScroller) {
+      Row({ space: 6 }) {
+        ForEach(this.tabs, (tab: TerminalTab) => {
+          Row({ space: 6 }) {
+            Text(tab.title)
+              .fontSize(14)
+              .fontColor(Color.White)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Clip })
+              .constraintSize({ maxWidth: 150 })
+              .flexShrink(1)
+            if (tab.slot !== 0) {
+              Image($r('app.media.ic_public_cancel_filled'))
+                .width(20)
+                .height(20)
+                .padding(2)
+                .borderRadius(4)
+                .hoverEffect(HoverEffect.Highlight)
+                .onClick(() => this.closeTab(tab.slot))
+            }
+          }
+          .justifyContent(FlexAlign.SpaceBetween)
+          .width(180)
+          .height('100%')
+          .flexShrink(1)
+          .padding({ left: 12, right: 8 })
+          .borderRadius({
+            topLeft: $r('sys.float.ohos_id_corner_radius_default_s'),
+            topRight: $r('sys.float.ohos_id_corner_radius_default_s')
+          })
+          .backgroundColor(tab.slot === this.activeSlot ? this.termBgColor : '#333333')
+          .onClick(() => this.selectTab(tab.slot))
+          // Keep the duration below 500 ms: on a Text the drag gesture wins
+          // once the press reaches 500 ms.
+          .gesture(LongPressGesture({ repeat: false, duration: 400 })
+            .onAction(() => this.openRenameTab(tab)))
+        // The title is part of the key so a rename rebuilds the chip; a
+        // slot-only key keeps the old text when the array item is replaced.
+        }, (tab: TerminalTab) => `${tab.slot}:${tab.title}`)
+      }
+      .height('100%')
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .align(Alignment.Start)
+    .height('100%')
+    .layoutWeight(1)
+
+    Row() {
+      Image($r('app.media.ic_public_add_filled'))
+        .width(20)
+        .height(20)
+    }
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .width(28)
+    .height(28)
+    .borderRadius(4)
+    .hoverEffect(HoverEffect.Highlight)
+    .margin({ left: 6 })
+    .enabled(this.canAddTab())
+    .opacity(this.canAddTab() ? 1 : 0.4)
+    .onClick(() => this.addTab())
+  }
+
   /* PC and Pad: sheet-style tabs after harmonix — a dark bar of wide tabs
      with only the top corners rounded, and the active tab takes the terminal
      background color so it reads as opening into the content below. Slot 0
@@ -268,73 +335,31 @@ export default struct WebTerminal {
   @Builder
   buildSheetTabBar() {
     Row() {
-      Scroll(this.tabScroller) {
-        Row({ space: 6 }) {
-          ForEach(this.tabs, (tab: TerminalTab) => {
-            Row({ space: 6 }) {
-              Text(tab.title)
-                .fontSize(14)
-                .fontColor(Color.White)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Clip })
-                .constraintSize({ maxWidth: 150 })
-                .flexShrink(1)
-              if (tab.slot !== 0) {
-                Image($r('app.media.ic_public_cancel_filled'))
-                  .width(20)
-                  .height(20)
-                  .padding(2)
-                  .borderRadius(4)
-                  .hoverEffect(HoverEffect.Highlight)
-                  .onClick(() => this.closeTab(tab.slot))
-              }
-            }
-            .justifyContent(FlexAlign.SpaceBetween)
-            .width(180)
-            .height('100%')
-            .flexShrink(1)
-            .padding({ left: 12, right: 8 })
-            .borderRadius({
-              topLeft: $r('sys.float.ohos_id_corner_radius_default_s'),
-              topRight: $r('sys.float.ohos_id_corner_radius_default_s')
-            })
-            .backgroundColor(tab.slot === this.activeSlot ? this.termBgColor : '#333333')
-            .onClick(() => this.selectTab(tab.slot))
-            // Keep the duration below 500 ms: on a Text the drag gesture wins
-            // once the press reaches 500 ms.
-            .gesture(LongPressGesture({ repeat: false, duration: 400 })
-              .onAction(() => this.openRenameTab(tab)))
-          // The title is part of the key so a rename rebuilds the chip; a
-          // slot-only key keeps the old text when the array item is replaced.
-          }, (tab: TerminalTab) => `${tab.slot}:${tab.title}`)
-        }
-        .height('100%')
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .align(Alignment.Start)
-      .height('100%')
-      .layoutWeight(1)
-
-      Row() {
-        Image($r('app.media.ic_public_add_filled'))
-          .width(20)
-          .height(20)
-      }
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .width(28)
-      .height(28)
-      .borderRadius(4)
-      .hoverEffect(HoverEffect.Highlight)
-      .margin({ left: 6 })
-      .enabled(this.canAddTab())
-      .opacity(this.canAddTab() ? 1 : 0.4)
-      .onClick(() => this.addTab())
+      this.buildTabSheets()
     }
     .width('100%')
     .height(48)
     .padding({ left: 6, right: 6, top: 6 })
+    .backgroundColor('#333333')
+  }
+
+  /* 2in1: the sheets live in the window title row. With tabs the app icon
+     and name step aside; without them the classic title shows. The trailing
+     padding reserves the space of the system window controls. */
+  @Builder
+  buildMergedTitleBar() {
+    Row() {
+      if (this.tabsActive()) {
+        this.buildTabSheets()
+      } else {
+        this.titleBarLeading()
+        Blank()
+      }
+      this.titleBarTrailing()
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 15, right: 150 })
     .backgroundColor('#333333')
   }
 
@@ -447,10 +472,14 @@ export default struct WebTerminal {
 
   build() {
     Column() {
-      // Read umlTabSlots first: the engine check is false while the page is
-      // still initializing, and short-circuit evaluation would skip the state
-      // read, leaving the If branch unsubscribed from later tab updates.
-      if (this.umlTabSlots > 0 && this.currentEngine() === 'uml') {
+      if (this.mergeTitleBar) {
+        // The merged title row always renders (it carries the title bar
+        // controls); it branches on tabsActive() itself.
+        this.buildMergedTitleBar()
+      } else if (this.tabsActive()) {
+        // Read umlTabSlots first: the engine check is false while the page is
+        // still initializing, and short-circuit evaluation would skip the state
+        // read, leaving the If branch unsubscribed from later tab updates.
         this.buildTabBar()
       }
       Web({

@@ -11,7 +11,6 @@ import { Emulator } from "../model/Emulator";
 import RootfsManagementContent from "../components/RootfsManagementContent";
 import UserGuide from "../components/UserGuide";
 import { webview } from "@kit.ArkWeb";
-import VmStatusBar from '../components/VmStatusBar';
 import { ImmersiveButtonModifier, ImmersivePrimaryButtonModifier } from '../lib/immersiveButton';
 import napi from 'libhish_main.so';
 
@@ -19,7 +18,6 @@ import napi from 'libhish_main.so';
 struct PcIndex {
   @StorageProp(appOption.sharedHost) sharedHost?: string = undefined
   @StorageProp(appOption.sharedGuest) sharedGuest?: string = undefined
-  @StorageProp(appOption.displayStatusBar) displayStatusBar: boolean = false
   emulatorManagementController: CustomDialogController = new CustomDialogController({
     builder: CustomContentDialog({
       primaryTitle: $r('app.string.emulator_management_title'),
@@ -68,147 +66,126 @@ struct PcIndex {
 
   build() {
     Column() {
-      Row() {
-        Row() {
-          Image($r('app.media.startIcon'))
-            .width(20)
-          Text($r('app.string.EntryAbility_label'))
-            .fontColor($r('sys.color.white'))
-            .margin({ left: 10 })
+      WebTerminal({
+        virtKeyEnabled: false,
+        mergeTitleBar: true,
+        titleBarLeading: () => {
+          this.buildTitleLeading()
+        },
+        titleBarTrailing: () => {
+          this.buildTitleActions()
         }
-
-        if (this.displayStatusBar) {
-          VmStatusBar({ reactive: false })
-            .margin({ left: 20 })
-        }
-
-        Blank()
-
-        Row() {
-          Button({
-            type: ButtonType.Normal,
-            buttonStyle: ButtonStyleMode.TEXTUAL,
-            controlSize: ControlSize.SMALL
-          }) {
-            SymbolGlyph($r('sys.symbol.display'))
-              .fontSize('20vp')
-              .width(20)
-              .height(20)
-              .fontColor(['#ffffff'])
-          }
-          .borderRadius(4)
-          .padding(4)
-          .margin({ right: 10 })
-          .attributeModifier(this.immersiveButton)
-          .onClick((event: ClickEvent) => {
-            const vncEnabled = AppStorage.get<boolean>(appOption.vncEnabled)!!
-            if (vncEnabled) {
-              this.getUIContext().getRouter().pushUrl({
-                url: 'pages/VncPage'
-              });
-            } else {
-              this.getUIContext().getPromptAction().showToast({ message: $r('app.string.vnc_service_not_started') });
-            }
-          })
-          Button({
-            type: ButtonType.Normal,
-            buttonStyle: ButtonStyleMode.TEXTUAL,
-            controlSize: ControlSize.SMALL
-          }) {
-            SymbolGlyph($r('sys.symbol.more'))
-              .fontSize('20vp')
-              .width(20)
-              .height(20)
-              .fontColor(['#ffffff'])
-          }
-          .borderRadius(4)
-          .padding(4)
-          .margin({ right: 10 })
-          .attributeModifier(this.immersiveButton)
-          .onClick((event: ClickEvent) => {
-            this.emulatorManagementController.open()
-          })
-
-          Button({
-            type: ButtonType.Normal,
-            buttonStyle: ButtonStyleMode.TEXTUAL,
-            controlSize: ControlSize.SMALL
-          }) {
-            SymbolGlyph($r('sys.symbol.externaldrive_3'))
-              .fontSize('20vp')
-              .width(20)
-              .height(20)
-              .fontColor(['#ffffff'])
-          }
-          .borderRadius(4)
-          .padding(4)
-          .margin({ right: 10 })
-          .attributeModifier(this.immersiveButton)
-          .onClick((event: ClickEvent) => {
-            this.rootfsManagementController.open()
-          })
-
-          Button({
-            type: ButtonType.Normal,
-            buttonStyle: ButtonStyleMode.TEXTUAL,
-            controlSize: ControlSize.SMALL
-          }) {
-            Image($r('app.media.folder')).width(20)
-          }
-          .borderRadius(4)
-          .padding(4)
-          .margin({ right: 10 })
-          .attributeModifier(this.immersiveButton)
-          .onClick((event: ClickEvent) => {
-            this.sharedFolderController.open()
-          })
-
-          Button({
-            type: ButtonType.Normal,
-            buttonStyle: ButtonStyleMode.TEXTUAL,
-            controlSize: ControlSize.SMALL
-          }) {
-            Image($r('app.media.gearshape')).width(20)
-          }
-          .borderRadius(4)
-          .padding(4)
-          .margin({ right: 10 })
-          .attributeModifier(this.immersiveButton)
-          .onClick((event: ClickEvent) => {
-            this.settingController.open()
-          })
-
-          Button({
-            type: ButtonType.Normal,
-            buttonStyle: ButtonStyleMode.TEXTUAL,
-            controlSize: ControlSize.SMALL
-          }) {
-            SymbolGlyph($r('sys.symbol.book_pages'))
-              .fontSize('20vp')
-              .width(20)
-              .height(20)
-              .fontColor(['#ffffff'])
-          }
-          .borderRadius(4)
-          .padding(4)
-          .attributeModifier(this.immersiveButton)
-          .onClick((event: ClickEvent) => {
-            this.userGuideController.open()
-          })
-        }
-      }
-      .width('100%')
-      .height(48)
-      .padding({
-        left: 15,
-        right: 150,
       })
-
-      WebTerminal({ virtKeyEnabled: false })
         .layoutWeight(1)
     }
     .width("100%")
     .height('100%')
+  }
+
+  /* Shows only while the tab sheets are not hosting the title row (no tabs
+     marker: QEMU engine or an old disk image). */
+  @Builder
+  buildTitleLeading() {
+    Row() {
+      Image($r('app.media.startIcon'))
+        .width(20)
+      Text($r('app.string.EntryAbility_label'))
+        .fontColor($r('sys.color.white'))
+        .margin({ left: 10 })
+    }
+  }
+
+  /* Title-row actions. The row's trailing padding leaves room for the
+     system window controls. */
+  @Builder
+  buildTitleActions() {
+    Row() {
+      Button({
+        type: ButtonType.Normal,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        controlSize: ControlSize.SMALL
+      }) {
+        SymbolGlyph($r('sys.symbol.more'))
+          .fontSize('20vp')
+          .width(20)
+          .height(20)
+          .fontColor(['#ffffff'])
+      }
+      .borderRadius(4)
+      .padding(4)
+      .margin({ right: 10 })
+      .attributeModifier(this.immersiveButton)
+      .onClick((event: ClickEvent) => {
+        this.emulatorManagementController.open()
+      })
+
+      Button({
+        type: ButtonType.Normal,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        controlSize: ControlSize.SMALL
+      }) {
+        SymbolGlyph($r('sys.symbol.externaldrive_3'))
+          .fontSize('20vp')
+          .width(20)
+          .height(20)
+          .fontColor(['#ffffff'])
+      }
+      .borderRadius(4)
+      .padding(4)
+      .margin({ right: 10 })
+      .attributeModifier(this.immersiveButton)
+      .onClick((event: ClickEvent) => {
+        this.rootfsManagementController.open()
+      })
+
+      Button({
+        type: ButtonType.Normal,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        controlSize: ControlSize.SMALL
+      }) {
+        Image($r('app.media.folder')).width(20)
+      }
+      .borderRadius(4)
+      .padding(4)
+      .margin({ right: 10 })
+      .attributeModifier(this.immersiveButton)
+      .onClick((event: ClickEvent) => {
+        this.sharedFolderController.open()
+      })
+
+      Button({
+        type: ButtonType.Normal,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        controlSize: ControlSize.SMALL
+      }) {
+        Image($r('app.media.gearshape')).width(20)
+      }
+      .borderRadius(4)
+      .padding(4)
+      .margin({ right: 10 })
+      .attributeModifier(this.immersiveButton)
+      .onClick((event: ClickEvent) => {
+        this.settingController.open()
+      })
+
+      Button({
+        type: ButtonType.Normal,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        controlSize: ControlSize.SMALL
+      }) {
+        SymbolGlyph($r('sys.symbol.book_pages'))
+          .fontSize('20vp')
+          .width(20)
+          .height(20)
+          .fontColor(['#ffffff'])
+      }
+      .borderRadius(4)
+      .padding(4)
+      .attributeModifier(this.immersiveButton)
+      .onClick((event: ClickEvent) => {
+        this.userGuideController.open()
+      })
+    }
   }
 
   @Builder
@@ -375,22 +352,8 @@ struct PcIndex {
 
 @Component
 struct PhoneOrTablet {
-  @StorageProp(appOption.displayStatusBar) displayStatusBar: boolean = false
-
   build() {
     Column() {
-      if (this.displayStatusBar) {
-        // 虚拟机状态监控条
-        Row() {
-          VmStatusBar({ reactive: true })
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .height(28)
-        .padding({ left: 6, right: 6 })
-        .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
-      }
-
       WebTerminal({ virtKeyEnabled: true })
         .layoutWeight(1)
     }

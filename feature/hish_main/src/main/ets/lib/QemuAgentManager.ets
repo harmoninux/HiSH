@@ -11,7 +11,7 @@ const ENABLE_DEDUP = true          // 启用去重（同组件只保留最新请
 
 // 连接请求优先级
 export enum AgentPriority {
-  LOW = 0,      // 后台监控（VmStatusBar）
+  LOW = 0,      // 后台监控
   NORMAL = 1,   // 普通操作
   HIGH = 2      // 用户操作（PowerManagement）
 }

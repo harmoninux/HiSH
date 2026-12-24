@@ -54,12 +54,8 @@ class appOption {
   // User mode 引擎上线后向存量用户提示一次
   static umlEngineNoticeShown = 'umlEngineNoticeShown';
   static runningInBackground = 'runningInBackground';
-  static displayStatusBar = 'displayStatusBar';
   static showVirtKey = 'showVirtKey';
   static isPowerManagementOpen = 'isPowerManagementOpen';
-  static vncEnabled = 'vncEnabled';
-  static vncPortMode = 'vncPortMode'; // 'local' | 'lan'
-  static vncPort = 'vncPort';         // VNC port number (e.g. 5900)
   // qemu-img 后台任务状态
   static qemuImgTaskRunning = 'qemuImgTaskRunning';
   static qemuImgTaskDescription = 'qemuImgTaskDescription';
