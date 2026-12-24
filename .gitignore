@@ -21,6 +21,7 @@
 
 .temp
 .bitfun
+.env
 
 .claude
 .vscode
