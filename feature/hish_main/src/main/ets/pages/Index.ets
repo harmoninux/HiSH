@@ -222,7 +222,6 @@ struct PcIndex {
       })
       Button($r('app.string.btn_add'))
         .width('100%')
-        .fontColor($r('sys.color.interactive_active'))
         .attributeModifier(this.immersivePrimaryButton)
         .bindMenu(this.addEmulatorMenu())
     }
