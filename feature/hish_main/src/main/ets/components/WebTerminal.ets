@@ -260,72 +260,83 @@ export default struct WebTerminal {
   }
 
   /* The sheet strip itself: wide top-rounded tabs plus the add button.
-     Shared by the standalone bar (Pad) and the merged title row (2in1). */
+     Shared by the standalone bar (Pad) and the merged title row (2in1).
+     The tab area hugs the tabs while they fit, so the add button sits
+     right after the last tab; when the tabs overflow the area compresses
+     into a scroller and the button stays pinned at its end. The filler
+     hands the rest of the row to the title-bar controls. */
   @Builder
   buildTabSheets() {
-    Scroll(this.tabScroller) {
-      Row({ space: 6 }) {
-        ForEach(this.tabs, (tab: TerminalTab) => {
-          Row({ space: 6 }) {
-            Text(tab.title)
-              .fontSize(14)
-              .fontColor(Color.White)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Clip })
-              .constraintSize({ maxWidth: 150 })
-              .flexShrink(1)
-            if (tab.slot !== 0) {
-              Image($r('app.media.ic_public_cancel_filled'))
-                .width(20)
-                .height(20)
-                .padding(2)
-                .borderRadius(4)
-                .hoverEffect(HoverEffect.Highlight)
-                .onClick(() => this.closeTab(tab.slot))
+    Row() {
+      Scroll(this.tabScroller) {
+        Row({ space: 6 }) {
+          ForEach(this.tabs, (tab: TerminalTab) => {
+            Row({ space: 6 }) {
+              Text(tab.title)
+                .fontSize(14)
+                .fontColor(Color.White)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Clip })
+                .constraintSize({ maxWidth: 150 })
+                .flexShrink(1)
+              if (tab.slot !== 0) {
+                Image($r('app.media.ic_public_cancel_filled'))
+                  .width(20)
+                  .height(20)
+                  .padding(2)
+                  .borderRadius(4)
+                  .hoverEffect(HoverEffect.Highlight)
+                  .onClick(() => this.closeTab(tab.slot))
+              }
             }
-          }
-          .justifyContent(FlexAlign.SpaceBetween)
-          .width(180)
-          .height('100%')
-          .flexShrink(1)
-          .padding({ left: 12, right: 8 })
-          .borderRadius({
-            topLeft: $r('sys.float.ohos_id_corner_radius_default_s'),
-            topRight: $r('sys.float.ohos_id_corner_radius_default_s')
-          })
-          .backgroundColor(tab.slot === this.activeSlot ? this.termBgColor : '#333333')
-          .onClick(() => this.selectTab(tab.slot))
-          // Keep the duration below 500 ms: on a Text the drag gesture wins
-          // once the press reaches 500 ms.
-          .gesture(LongPressGesture({ repeat: false, duration: 400 })
-            .onAction(() => this.openRenameTab(tab)))
-        // The title is part of the key so a rename rebuilds the chip; a
-        // slot-only key keeps the old text when the array item is replaced.
-        }, (tab: TerminalTab) => `${tab.slot}:${tab.title}`)
+            .justifyContent(FlexAlign.SpaceBetween)
+            .width(180)
+            .height('100%')
+            .flexShrink(1)
+            .padding({ left: 12, right: 8 })
+            .borderRadius({
+              topLeft: $r('sys.float.ohos_id_corner_radius_default_s'),
+              topRight: $r('sys.float.ohos_id_corner_radius_default_s')
+            })
+            .backgroundColor(tab.slot === this.activeSlot ? this.termBgColor : '#333333')
+            .onClick(() => this.selectTab(tab.slot))
+            // Keep the duration below 500 ms: on a Text the drag gesture wins
+            // once the press reaches 500 ms.
+            .gesture(LongPressGesture({ repeat: false, duration: 400 })
+              .onAction(() => this.openRenameTab(tab)))
+          // The title is part of the key so a rename rebuilds the chip; a
+          // slot-only key keeps the old text when the array item is replaced.
+          }, (tab: TerminalTab) => `${tab.slot}:${tab.title}`)
+        }
+        .height('100%')
       }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .height('100%')
+      .flexShrink(1)
+
+      Row() {
+        Image($r('app.media.ic_public_add_filled'))
+          .width(20)
+          .height(20)
+      }
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .width(28)
+      .height(28)
+      .borderRadius(4)
+      .hoverEffect(HoverEffect.Highlight)
+      .flexShrink(0)
+      .margin({ left: 6 })
+      .enabled(this.canAddTab())
+      .opacity(this.canAddTab() ? 1 : 0.4)
+      .onClick(() => this.addTab())
+
+      Blank().layoutWeight(1)
     }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
-    .align(Alignment.Start)
     .height('100%')
     .layoutWeight(1)
-
-    Row() {
-      Image($r('app.media.ic_public_add_filled'))
-        .width(20)
-        .height(20)
-    }
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .width(28)
-    .height(28)
-    .borderRadius(4)
-    .hoverEffect(HoverEffect.Highlight)
-    .margin({ left: 6 })
-    .enabled(this.canAddTab())
-    .opacity(this.canAddTab() ? 1 : 0.4)
-    .onClick(() => this.addTab())
   }
 
   /* PC and Pad: sheet-style tabs after harmonix — a dark bar of wide tabs
