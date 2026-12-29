@@ -35,6 +35,9 @@ const VKeyHeight = VKeyMetrics.height;
 const VKeyWidth = VKeyMetrics.width;
 const VKeyFontSize = VKeyMetrics.fontSize;
 const VKeyRadius = VKeyMetrics.radius;
+// Held virtual keys repeat like a physical keyboard.
+const VKEY_REPEAT_DELAY_MS = 400
+const VKEY_REPEAT_MS = 60
 
 @Builder
 function EmptyBuilder() {
@@ -49,6 +52,8 @@ export default struct WebTerminal {
   // not announce the console-tab contract (single-tab fallback).
   @State umlTabSlots: number = -1
   private tabCallbacksRegistered: boolean = false
+  private vKeyDelayTimer: number = -1
+  private vKeyRepeatTimer: number = -1
   // PC and Pad get the sheet-style tab bar; the phone keeps the compact one.
   private readonly wideTabBar: boolean = deviceInfo.deviceType !== 'phone'
   // 2in1: the sheets move into the window title row (titleBarLeading holds
@@ -147,13 +152,50 @@ export default struct WebTerminal {
       .margin(VKeyMargin)
       .padding({ left: VKeyPadding, right: VKeyPadding })
       .attributeModifier(this.immersiveButton)
-      .onClick(() => {
-        if (this.applicationMode && appCode) {
-          this.sendInput(appCode);
-        } else {
-          this.sendInput(value)
-        }
+      .onTouch((event: TouchEvent) => {
+        this.handleVKeyTouch(event, (): void => {
+          if (this.applicationMode && appCode) {
+            this.sendInput(appCode);
+          } else {
+            this.sendInput(value)
+          }
+        })
       })
+  }
+
+  /* Held virtual keys repeat like a physical keyboard: one send on touch
+     down, then the same send at a fixed rate until release or cancel. */
+  private handleVKeyTouch(event: TouchEvent, send: () => void): void {
+    switch (event.type) {
+      case TouchType.Down:
+        this.stopVKeyRepeat()
+        send()
+        this.vKeyDelayTimer = setTimeout(() => {
+          this.vKeyRepeatTimer = setInterval(send, VKEY_REPEAT_MS)
+        }, VKEY_REPEAT_DELAY_MS)
+        break
+      case TouchType.Up:
+      case TouchType.Cancel:
+        this.stopVKeyRepeat()
+        break
+      default:
+        break
+    }
+  }
+
+  private stopVKeyRepeat(): void {
+    if (this.vKeyDelayTimer !== -1) {
+      clearTimeout(this.vKeyDelayTimer)
+      this.vKeyDelayTimer = -1
+    }
+    if (this.vKeyRepeatTimer !== -1) {
+      clearInterval(this.vKeyRepeatTimer)
+      this.vKeyRepeatTimer = -1
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.stopVKeyRepeat()
   }
 
   @Builder
