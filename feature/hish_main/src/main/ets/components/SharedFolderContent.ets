@@ -201,6 +201,9 @@ export struct SharedFolderContent {
                 .margin({ right: 8 })
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.8 })
                 .bindMenu([{
+                  value: $r('app.string.export_folder_from_shared_folder'),
+                  action: () => this.saveFolder(item.name)
+                }, {
                   value: $r('app.string.copy_guest_path'),
                   action: () => this.copyGuestPath(item.name)
                 }, {
@@ -557,6 +560,42 @@ export struct SharedFolderContent {
       await copyFile(srcPath, destUri);
     } catch (e) {
       hilog.error(DOMAIN, 'SharedFolderContent', '导出文件失败: %{public}s -> %{public}s, 错误: %{public}s', srcPath, destUri, JSON.stringify(e))
+    } finally {
+      this.exportProgress.close()
+    }
+  }
+
+  /* The system save picker can only create a file, so the folder itself is
+     copied into the picked location's directory under its own name; the
+     empty file the picker pre-creates there is removed first. */
+  private async saveFolder(name: string) {
+
+    let context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+
+    const options = new picker.DocumentSaveOptions()
+    options.newFileNames = [name];
+
+    const savePicker = new picker.DocumentViewPicker(context)
+    const uris = await savePicker.save(options)
+
+    if (uris.length == 0) {
+      return
+    }
+
+    // The picker returns a file://docs/<path> URI whose path maps to the
+    // real filesystem; this SDK predates fileUri.getFilePathFromUri.
+    const prefix = 'file://docs'
+    const pickedPath = uris[0].startsWith(prefix) ? uris[0].substring(prefix.length) : uris[0]
+    const destDir = pickedPath.substring(0, pickedPath.lastIndexOf('/'))
+    const srcPath = [...this.current, decodeURI(name)].join('/')
+    this.exportProgress.open()
+    try {
+      // The picker pre-creates the named file; it would collide with the
+      // copied folder.
+      try { fs.unlinkSync(pickedPath) } catch (e) { /* was not created */ }
+      await fs.copyDir(srcPath, destDir)
+    } catch (e) {
+      hilog.error(DOMAIN, 'SharedFolderContent', '导出文件夹失败: %{public}s -> %{public}s, 错误: %{public}s', srcPath, destDir, JSON.stringify(e))
     } finally {
       this.exportProgress.close()
     }

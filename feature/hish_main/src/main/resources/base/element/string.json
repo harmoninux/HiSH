@@ -213,6 +213,10 @@
       "value": "Export file"
     },
     {
+      "name": "export_folder_from_shared_folder",
+      "value": "Export folder"
+    },
+    {
       "name": "copy_guest_path",
       "value": "Copy guest path"
     },

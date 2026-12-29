@@ -145,6 +145,10 @@
       "value": "导出文件"
     },
     {
+      "name": "export_folder_from_shared_folder",
+      "value": "导出文件夹"
+    },
+    {
       "name": "importing_file_to_shared_folder",
       "value": "正在导入文件..."
     },
