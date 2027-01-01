@@ -605,7 +605,7 @@ export struct SharedFolderContent {
     let context = this.getUIContext().getHostContext() as common.UIAbilityContext;
 
     let options = new picker.DocumentSelectOptions();
-    options.maxSelectNumber = 1;
+    options.maxSelectNumber = 50;
 
     let documentPicker = new picker.DocumentViewPicker(context);
     let uris = await documentPicker.select(options);
@@ -614,15 +614,17 @@ export struct SharedFolderContent {
       return
     }
 
-    const srcUri = uris[0]
-    const destPath = [...this.current, decodeURI(srcUri.split('/').reverse()[0])].join('/')
-
     this.importProgress.open()
     try {
-      await copyFile(srcUri, destPath);
+      for (const srcUri of uris) {
+        const destPath = [...this.current, decodeURI(srcUri.split('/').reverse()[0])].join('/')
+        try {
+          await copyFile(srcUri, destPath);
+        } catch (e) {
+          hilog.error(DOMAIN, 'SharedFolderContent', '导入文件失败: %{public}s -> %{public}s, 错误: %{public}s', srcUri, destPath, JSON.stringify(e))
+        }
+      }
       this.refreshFileList()
-    } catch (e) {
-      hilog.error(DOMAIN, 'SharedFolderContent', '导入文件失败: %{public}s -> %{public}s, 错误: %{public}s', srcUri, destPath, JSON.stringify(e))
     } finally {
       this.importProgress.close()
     }
